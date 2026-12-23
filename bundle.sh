@@ -6,7 +6,7 @@
 #   ./bundle.sh --uninstall remove the installed copy (leaves your data alone)
 #
 # The binary embeds the Flask backend, the built React UI and the userscript.
-# It reads config from ~/.config/vidvlt/config.json and keeps the DB in
+# It reads config from ~/.config/vlt/vidvlt/config.json and keeps the DB in
 # whatever data_directory that config points at, so it never writes next to itself.
 set -euo pipefail
 
@@ -21,6 +21,16 @@ APP_DIR="$HOME/.local/share/applications"
 say() { printf '\033[1;32m▸\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31m✗\033[0m %s\n' "$*" >&2; exit 1; }
 
+# node_modules is installed again when package.json or the lockfile is newer
+# than the last install (a pull that bumps a dependency), not only when missing.
+ui_deps() {
+  local pm="$1" front="$ROOT/frontend" stamp="$ROOT/frontend/node_modules/.deps-ok"
+  if [ -f "$stamp" ] && [ ! "$front/package.json" -nt "$stamp" ] && [ ! "$front/bun.lock" -nt "$stamp" ]; then return 0; fi
+  say "Installing UI dependencies ($pm)"
+  (cd "$front" && if [ "$pm" = bun ]; then bun install --frozen-lockfile; else npm install; fi)
+  touch "$stamp"
+}
+
 if [ "${1:-}" = "--uninstall" ]; then
   rm -f "$BIN_DIR/vidvlt" "$ICON_DIR/vidvlt.svg" "$APP_DIR/VidVlt.desktop"
   command -v update-desktop-database &>/dev/null && update-desktop-database "$APP_DIR" || true
@@ -33,7 +43,7 @@ if command -v bun &>/dev/null; then PM=bun
 elif command -v npm &>/dev/null; then PM=npm
 else die "Need bun or npm to build the UI"; fi
 
-[ -d "$ROOT/frontend/node_modules" ] || { say "Installing UI dependencies ($PM)"; (cd "$ROOT/frontend" && if [ "$PM" = bun ]; then bun install --frozen-lockfile; else npm install; fi); }
+ui_deps "$PM"
 say "Building UI ($PM)"
 (cd "$ROOT/frontend" && "$PM" run build)
 [ -f "$ROOT/frontend/dist/index.html" ] || die "UI build produced no index.html"
@@ -69,8 +79,12 @@ if [ "${1:-}" = "--install" ]; then
   command -v update-desktop-database &>/dev/null && update-desktop-database "$APP_DIR" || true
   # Seed the user config from this checkout on first install so the installed
   # binary keeps pointing at the same watch folder and data directory.
-  USER_CFG="${XDG_CONFIG_HOME:-$HOME/.config}/vlt/vidvlt/config.json"
-  if [ -f "$ROOT/backend/config.json" ] && [ ! -f "$USER_CFG" ]; then
+  # A config from before a rename is moved into place by the app itself on its
+  # first start; seeding one here would hide it, and the library it points at.
+  CFG_BASE="${XDG_CONFIG_HOME:-$HOME/.config}"
+  USER_CFG="$CFG_BASE/vlt/vidvlt/config.json"
+  if [ -f "$ROOT/backend/config.json" ] && [ ! -f "$USER_CFG" ] \
+     && [ ! -f "$CFG_BASE/vidvlt/config.json" ] && [ ! -f "$CFG_BASE/channelvault/config.json" ]; then
     mkdir -p "$(dirname "$USER_CFG")"
     cp "$ROOT/backend/config.json" "$USER_CFG"
     say "Seeded config at $USER_CFG"

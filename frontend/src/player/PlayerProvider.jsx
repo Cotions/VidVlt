@@ -13,6 +13,11 @@ const AUDIO_DRIFT = 0.25;
 // Press and hold on the picture to run it fast until let go.
 const HOLD_MS   = 350;
 const HOLD_RATE = 2;
+
+function storedRate() {
+  const r = readStored("cv.rate", 1);
+  return r >= 0.25 && r <= 4 ? r : 1;
+}
 const DOUBLE_TAP_MS = 280;   // second tap within this is a double tap
 const TAP_SEEK_SECS = 10;
 const RESUME_NOTE_MS = 8000;   // how long "Resumed at…" stays up
@@ -72,10 +77,7 @@ export default function PlayerProvider({ onCompleted, children }) {
   const [muted,       setMuted]         = useState(false);
   const [levelling,   setLevellingState] = useState(() => localStorage.getItem("cv.levelling") === "1");
   // Speed outlives the page too; anything stored outside the menu's range is junk.
-  const [rate,        setRateState]   = useState(() => {
-    const r = readStored("cv.rate", 1);
-    return r >= 0.25 && r <= 4 ? r : 1;
-  });
+  const [rate,        setRateState]   = useState(storedRate);
   const [fullscreen,  setFullscreen]  = useState(false);
   const [holding,     setHolding]     = useState(false);
 
@@ -110,7 +112,12 @@ export default function PlayerProvider({ onCompleted, children }) {
   // Callback refs: React hands them null as the element unmounts, which is the
   // moment to release it (the shell closing, a soundtrack switched off).
   const setVideoEl = useCallback((el) => {
-    if (el) { videoRef.current = el; return; }
+    if (el) {
+      videoRef.current = el;
+      // Loading another file puts the element back to its default speed.
+      el.defaultPlaybackRate = el.playbackRate = storedRate();
+      return;
+    }
     release(videoRef.current);
     videoRef.current = null;
   }, []);
@@ -208,7 +215,7 @@ export default function PlayerProvider({ onCompleted, children }) {
 
   const setRate = useCallback((r) => {
     const v = videoRef.current;
-    if (v) v.playbackRate = r;
+    if (v) v.defaultPlaybackRate = v.playbackRate = r;
     setRateState(r);
     // Stored here, not off the state: holding for 2× moves the state too, and
     // a hold must not become the speed the next video opens at.
@@ -715,7 +722,7 @@ export default function PlayerProvider({ onCompleted, children }) {
       {children}
 
       {activeId && (
-        <div ref={shellRef} className={`cv-shell cv-shell-${mode}${fullscreen ? " cv-shell-fs" : ""}`}>
+        <div ref={shellRef} className={`cv-shell cv-shell-${mode}${fullscreen ? " cv-shell-fs" : ""}${error && mode === "inline" && !fullscreen ? " cv-shell-off" : ""}`}>
           {mode === "mini" && (
             <div className="cv-mini-bar" key="bar">
               <button className="cv-mini-btn" title="Expand" onClick={() => navigate(`/video/${activeId}`)}><Icon name="expand" size={14} /></button>

@@ -316,12 +316,6 @@ input[type="text"].header-search:focus {
   background: linear-gradient(90deg, transparent, var(--border), transparent);
 }
 
-/* Quit sits at the bottom of the sidebar and reads as the one destructive
-   entry there, so it stays muted-red instead of taking the accent on hover.
-   The confirm row reuses the card's two-step buttons. */
-.side-link-quit:hover { color: #ffb3b5; background: rgba(229, 72, 77, 0.12); }
-.side-link-quit:hover .icon { color: #ffb3b5; }
-
 /* ── Sidebar download queue ─────────────────────────────── */
 .side-dl {
   margin-top: 14px;
@@ -359,18 +353,6 @@ input[type="text"].header-search:focus {
 .side-dl-hold { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; font-size: 12px; color: #f0ad4e; }
 .side-dl-link { all: unset; cursor: pointer; font-size: 12px; color: var(--muted); text-decoration: underline dotted; text-underline-offset: 2px; }
 .side-dl-link:hover { color: var(--accent-text); }
-
-.side-quit-confirm {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 3px 6px 3px 10px;
-  border-radius: 8px;
-  background: rgba(229, 72, 77, 0.1);
-}
-/* 200px column: the label takes what is left after the two buttons. */
-.side-quit-confirm .del-confirm-label { flex: 1; min-width: 0; }
-.side-quit-confirm .del-btn { flex-shrink: 0; padding: 5px; }
 
 /* Shown after the backend exits: the whole app is gone, so this replaces it
    rather than sitting over it. */
@@ -745,7 +727,6 @@ button:disabled { opacity: 0.5; cursor: default; }
 .scan-log .err { color: #ffb3b5; }
 
 /* ── Stats strip ────────────────────────────────────────── */
-.stats-row { display: flex; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
 .stat {
   background: var(--bg);
   border: 1px solid var(--border);
@@ -753,8 +734,6 @@ button:disabled { opacity: 0.5; cursor: default; }
   padding: 11px 16px;
   min-width: 110px;
 }
-.stat-num { font-family: var(--mono); font-size: 24px; font-weight: 800; letter-spacing: -0.5px; }
-.stat-label { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
 
 /* ── Creator grid ───────────────────────────────────────── */
 .creator-grid {
@@ -967,8 +946,6 @@ button:disabled { opacity: 0.5; cursor: default; }
 .artist-tab-wanted.is-on .artist-tab-n { color: #90caf9; background: #1565c033; }
 .artist-tab-skipped.is-on { border-bottom-color: #e5484d; }
 .artist-tab-skipped.is-on .artist-tab-n { color: #ef9a9a; background: #b71c1c33; }
-.artist-badge-btn { cursor: pointer; }
-.artist-badge-btn:hover { filter: brightness(1.25); }
 
 /* ── Wanted / Skipped rows ──────────────────────────────── */
 .mark-list { display: flex; flex-direction: column; gap: 6px; }
@@ -1320,8 +1297,6 @@ button:disabled { opacity: 0.5; cursor: default; }
   background: rgba(48, 34, 10, 0.82);
   border-color: rgba(214, 158, 46, 0.5);
 }
-.fetch-btn.fetch-dead { opacity: 0.4; }
-.fetch-btn.fetch-dead:hover:not(:disabled) { opacity: 0.7; }
 
 .del-btn {
   display: inline-flex;
@@ -1346,9 +1321,6 @@ button:disabled { opacity: 0.5; cursor: default; }
   padding-right: 2px;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
-.fetch-btn.spinning { animation: spin 1s linear infinite; color: var(--blue); }
-.fetch-btn.fetch-err { color: #ffb3b5; }
-.fetch-btn:hover:not(:disabled) { color: var(--blue); background: rgba(91, 157, 255, 0.14); }
 .del-btn-confirm { color: var(--accent-hover); }
 .del-btn-confirm:hover { color: var(--accent-hover); background: rgba(var(--accent-rgb), 0.16); }
 .del-confirm-label { font-size: 12.5px; color: var(--muted); align-self: center; padding-right: 2px; }
@@ -1410,11 +1382,6 @@ button:disabled { opacity: 0.5; cursor: default; }
   gap: 12px;
   margin-bottom: 14px;
 }
-
-/* Search */
-.search-card .section-head { margin-bottom: 0; }
-.search-card .section-head + .search-input { margin-top: 12px; }
-.search-input { width: 100%; }
 
 /* ── Sort ───────────────────────────────────────────────── */
 .sort-select {
@@ -1516,48 +1483,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .playlist-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .playlist-name { flex: 1; font-weight: 600; }
 
-.pl-menu-wrap { position: relative; display: flex; }
-.pl-btn { font-size: 16px; }
-.pl-btn.pl-added { color: var(--accent-hover); }
-.pl-menu {
-  position: absolute;
-  bottom: calc(100% + 4px);
-  right: 0;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  min-width: 140px;
-  max-height: 200px;
-  overflow-y: auto;
-  z-index: 50;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
-  display: flex;
-  flex-direction: column;
-}
-.pl-menu-item {
-  background: none;
-  border: none;
-  text-align: left;
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 600;
-  padding: 9px 12px;
-  border-radius: 0;
-}
-.pl-menu-item:hover { background: rgba(255, 255, 255, 0.05); }
-.pl-menu-empty { padding: 10px 12px; font-size: 13px; color: var(--muted); }
-
 /* ── Video detail page ──────────────────────────────────── */
-.video-page-title {
-  font-family: var(--display);
-  font-weight: 800;
-  letter-spacing: -0.4px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-}
-.btn-page-del:hover { background: rgba(229, 72, 77, 0.25); color: #ffb3b5; }
 /* "Open on YouTube": a plain secondary button with the real logo, so it is
    easy to find without outshouting the video it sits above. */
 .btn-yt {
@@ -1577,9 +1503,13 @@ button:disabled { opacity: 0.5; cursor: default; }
   padding: 5px 12px; border-radius: 999px; background: rgba(var(--glow-rgb), 0.1); border: 1px solid rgba(var(--glow-rgb), 0.25);
   animation: statRise 0.25s ease backwards;
 }
-/* Wrap sits above the inline shell (z1) so the cycle button stays clickable;
-   the dock is a transparent placeholder the shell overlays. */
-.vp-player-wrap { position: relative; z-index: 2; }
+/* The dock is a transparent placeholder the player shell is laid over. The wrap
+   lets clicks through: with no stacking context on <main>, its z2 lands above
+   the shell's z1 at the root, and it would swallow every click meant for the
+   player under it. Only the can't-play fallback takes clicks back; the shell
+   is hidden while it shows (cv-shell-off). */
+.vp-player-wrap { position: relative; z-index: 2; pointer-events: none; }
+.vp-player-wrap > .player-fallback { pointer-events: auto; }
 .vp-player-dock {
   width: 100%;
   aspect-ratio: 16 / 9;
@@ -1590,6 +1520,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 /* Persistent player shell — never unmounts (so the <video> never pauses on nav).
    Repositioned over the dock while inline; fixed bottom-right while mini. */
 .cv-shell { position: fixed; background: #000; border-radius: 12px; overflow: hidden; }
+.cv-shell-off { display: none; }
 .cv-shell-inline { z-index: 1; box-shadow: 0 30px 70px -40px rgba(0, 0, 0, 0.9); }
 .cv-shell-mini {
   left: auto; top: auto;
@@ -1901,30 +1832,6 @@ button:disabled { opacity: 0.5; cursor: default; }
 }
 .cv-mini-btn:hover { color: var(--text); background: rgba(255, 255, 255, 0.08); }
 .btn-ghost { display: inline-flex; align-items: center; gap: 5px; }
-.vp-thumb-cycle {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 11px;
-  font-family: var(--mono);
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--text);
-  background: rgba(10, 12, 17, 0.72);
-  border: 1px solid rgba(var(--glow-rgb), 0.35);
-  border-radius: 999px;
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
-  cursor: pointer;
-  transition: background 0.15s, border-color 0.15s, transform 0.1s;
-  z-index: 3;
-}
-.vp-thumb-cycle:hover { background: rgba(20, 23, 31, 0.92); border-color: rgba(var(--glow-rgb), 0.6); }
-.vp-thumb-cycle:active { transform: scale(0.96); }
-.vp-thumb-count { color: var(--accent-hover); font-size: 12.5px; }
 .player-fallback img {
   width: 100%;
   max-height: 50vh;
@@ -2043,6 +1950,8 @@ button:disabled { opacity: 0.5; cursor: default; }
 .vp-layout { display: flex; flex-direction: column; gap: 22px; }
 .vp-main { min-width: 0; }
 .vp-side { min-width: 0; }
+.vp-layout.is-folded .vp-side { display: none; }
+.vp-side-toggle.is-on { border-color: rgba(var(--glow-rgb), 0.45); color: var(--accent-text); }
 @media (min-width: 1180px) {
   .vp-layout { display: grid; grid-template-columns: minmax(0, 1fr) clamp(340px, 30%, 420px); grid-template-rows: auto 1fr; align-items: start; gap: 18px 24px; }
   .vp-main  { grid-column: 1; grid-row: 1; }
@@ -2053,6 +1962,7 @@ button:disabled { opacity: 0.5; cursor: default; }
     max-height: calc(100vh - 96px); overflow-y: auto;
     padding-right: 2px;
   }
+  .vp-layout.is-folded { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* ── Tags and segments ──────────────────────────────────── */
@@ -2855,13 +2765,7 @@ a.creator-profile-handle:hover { text-decoration: underline; }
 .artist-link-add:hover { color: var(--text); border-color: rgba(var(--glow-rgb), 0.45); }
 
 /* ── Alternate audio tracks ─────────────────────────────── */
-
 .audio-tracks { margin-top: 10px; position: relative; z-index: 2; }
-.audio-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.audio-label {
-  font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.08em;
-  color: var(--muted); font-weight: 700;
-}
 /* One toolbar button with the count, and a panel hanging under it. Which track
    plays is chosen in the player, so nothing here offers that twice. */
 .audio-tools { position: relative; display: inline-flex; align-items: center; gap: 8px; }
@@ -2871,7 +2775,6 @@ a.creator-profile-handle:hover { text-decoration: underline; }
   color: var(--text-dim);
 }
 .audio-current.is-alt { color: var(--glow); text-shadow: 0 0 14px rgba(var(--glow-rgb), 0.4); }
-.audio-hint { font-size: 12.5px; color: var(--muted); }
 .audio-sync { display: inline-flex; align-items: center; gap: 6px; margin-left: 4px; }
 .audio-sync .icon-btn { width: 26px; height: 26px; }
 .audio-offset { font-family: var(--mono); font-size: 13px; color: var(--accent-hover); min-width: 46px; text-align: center; }
@@ -3007,6 +2910,7 @@ a.creator-profile-handle:hover { text-decoration: underline; }
 
 /* Rediscover: a few old favorites and forgotten downloads above Home's grid. */
 .rediscover { margin-bottom: 20px; }
+.rediscover .page-head { flex-wrap: wrap; }   /* the mode buttons need a line of their own on a phone */
 .rediscover .page-title { display: inline-flex; align-items: center; gap: 8px; }
 .rediscover .page-title svg { color: var(--glow); filter: drop-shadow(0 0 6px rgba(var(--glow-rgb), 0.55)); }
 .rediscover .page-head .btn-ghost,
@@ -3301,11 +3205,6 @@ a.creator-profile-handle:hover { text-decoration: underline; }
 .dl-queue-clear { margin-top: 6px; align-self: flex-end; font-size: 13px; padding: 4px 9px; }
 .dl-menu { width: 250px; }
 .dl-menu-def { font-family: var(--mono); font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--glow); }
-.dl-menu-err { padding: 6px 8px 0; font-size: 12.5px; color: #ffb3b5; }
-.dl-menu-head { padding: 2px 8px 6px; font-size: 13px; font-weight: 600; color: var(--text-dim); }
-.dl-prefs-chip { display: inline-flex; align-items: center; gap: 6px; }
-.dl-prefs-auto { display: flex; align-items: center; gap: 8px; margin-top: 6px; padding: 8px; border-top: 1px solid var(--border); font-size: 13px; color: var(--text-dim); cursor: pointer; }
-.dl-prefs-auto input { accent-color: var(--accent); }
 .dl-dialog { width: 460px; }
 .dl-dialog-video { display: flex; gap: 12px; align-items: center; }
 .dl-dialog-video img { width: 120px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 8px; flex-shrink: 0; background: var(--bg); }
@@ -3414,8 +3313,7 @@ a.creator-profile-handle:hover { text-decoration: underline; }
 /* Artist header: "Follow uploads" is the page's one call to action (the
    YouTube Subscribe slot); download quality sits beside it, quieter. */
 .artist-page-header .feed-follow-add,
-.artist-page-header .feed-follow-chip,
-.artist-page-header .dl-prefs > button {
+.artist-page-header .feed-follow-chip {
   height: 34px; box-sizing: border-box; padding: 0 14px; border-radius: 999px;
   font-size: 14px; font-weight: 600; margin-left: 0;
 }
@@ -3428,7 +3326,6 @@ a.creator-profile-handle:hover { text-decoration: underline; }
 .artist-page-header .feed-follow-chip:hover { color: var(--text); border-color: rgba(var(--glow-rgb), 0.45); background: transparent; }
 .artist-page-header .feed-follow-chip .feed-follow-dot { width: 6px; height: 6px; box-shadow: none; }
 .artist-page-header .feed-follow-add:hover { color: var(--on-accent); background: linear-gradient(180deg, var(--accent-bright), var(--accent-hover)); }
-.artist-page-header .dl-prefs > button.artist-link-add { border-style: solid; color: var(--text-dim); }
 .artist-page-header .feed-follow-form { flex-basis: 100%; order: 10; }
 
 

@@ -18,6 +18,7 @@ import tempfile
 import sqlite3
 import base64
 import hashlib
+import html
 import signal
 import atexit
 import subprocess
@@ -252,7 +253,8 @@ def _keep_to_self(resp):
     loads which videos, artists or files the library has. "same-site", not
     "same-origin", so the --dev UI on localhost:5173 still loads media."""
     resp.headers["X-Frame-Options"] = "DENY"
-    resp.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+    # A view that sets its own (the effect previews) already includes this.
+    resp.headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
     resp.headers["Cross-Origin-Resource-Policy"] = "same-site"
     resp.headers["X-Content-Type-Options"] = "nosniff"
     return resp
@@ -422,6 +424,15 @@ def _pinned_profile(profile_id=None):
         _job_profile.id = prev
 
 
+def _in_one_profile(fn):
+    """Run a slow handler pinned to the profile active when the request came in."""
+    @functools.wraps(fn)
+    def run(*a, **kw):
+        with _pinned_profile():
+            return fn(*a, **kw)
+    return run
+
+
 def _stream_in_profile(gen):
     """Run a streaming generator pinned to the profile active right now (when
     the request came in), not whichever is active as it's iterated."""
@@ -432,9 +443,21 @@ def _stream_in_profile(gen):
     return run()
 
 
+def _default_data_dir():
+    """Where a library nobody picked a folder for lives. The default moved
+    twice with the app's name: one still in an old place stays in use there."""
+    if not os.path.exists(os.path.join(DEFAULT_DATA, "videos.db")):
+        base = os.path.dirname(os.path.dirname(DEFAULT_DATA))
+        for old in ("vidvlt", "channelvault"):
+            if os.path.exists(os.path.join(base, old, "videos.db")):
+                return os.path.join(base, old)
+    return DEFAULT_DATA
+
+
 def _profile_defaults(p):
     p.setdefault("watch_directory", DEFAULT_WATCH)
-    p.setdefault("data_directory", DEFAULT_DATA)
+    if "data_directory" not in p:
+        p["data_directory"] = _default_data_dir()
     p.setdefault("media_roots", [])
     return p
 
@@ -698,7 +721,7 @@ def _sync_artist_folders():
 # so one config works on either machine.
 # ---------------------------------------------------------------------------
 
-_media_index      = None
+_media_index      = {}                     # profile id -> {filename: [paths]}; roots differ per profile
 _media_index_lock = threading.Lock()
 
 
@@ -718,18 +741,17 @@ def get_media_roots():
 
 
 def clear_media_index():
-    global _media_index
     with _media_index_lock:
-        _media_index = None
+        _media_index.clear()
     _resolve_cache.clear()
 
 
 def _basename_index():
     """Lazy {filename: [full paths]} map across all roots; last-resort lookup.
     One name can sit in several places (a staging copy, two "intro.m4a")."""
-    global _media_index
+    pid = load_config()["active_profile"]
     with _media_index_lock:
-        if _media_index is None:
+        if pid not in _media_index:
             idx, seen = {}, set()
             for root in get_media_roots():
                 for dirpath, _dirs, files in os.walk(root):
@@ -739,8 +761,8 @@ def _basename_index():
                         if real not in seen:          # overlapping roots list a file once
                             seen.add(real)
                             idx.setdefault(f, []).append(p)
-            _media_index = idx
-        return _media_index
+            _media_index[pid] = idx
+        return _media_index[pid]
 
 
 def _exists_norm(path):
@@ -781,6 +803,22 @@ def resolve_media_path(stored):
     _resolve_cache[key] = (time.monotonic(), hit)
     return hit
 
+def _owned_paths(paths, stored):
+    """Which of paths another library entry already points at. Hidden
+    soundtrack entries share their file with audio_tracks on purpose, so they
+    don't count as owners."""
+    try:
+        conn  = get_conn()
+        marks = ",".join("?" * len(paths))
+        owned = {r[0] for r in conn.execute(
+            f"SELECT file_path FROM downloaded_videos WHERE file_path IN ({marks}) "
+            f"AND file_path != ? AND status != 'attached'", (*paths, stored))}
+        conn.close()
+        return owned
+    except sqlite3.Error:
+        return set()
+
+
 def _resolve_uncached(stored):
     hit = _exists_norm(stored)
     if hit:
@@ -790,29 +828,19 @@ def _resolve_uncached(stored):
         return None
     roots = get_media_roots()
     # Longest matching tail: handles a moved library whose folder layout is kept
-    # (e.g. <old>/Chan/vid.mp4 → <root>/Chan/vid.mp4).
+    # (e.g. <old>/Chan/vid.mp4 → <root>/Chan/vid.mp4). A file another entry
+    # points at is that entry's, not this one's (same name, different video).
     for root in roots:
         for i in range(len(comps)):
             hit = _exists_norm(os.path.join(root, *comps[i:]))
-            if hit:
+            if hit and not _owned_paths([hit], stored):
                 return hit
     # Last resort: the file was reorganised — match by name anywhere under a root,
     # unless another entry already owns that file (same name, different video).
     cands = [p for p in _basename_index().get(comps[-1], []) if os.path.isfile(p)]
     if not cands:
         return None
-    # A file another library entry already points at is that entry's, not this
-    # one's. Hidden soundtrack entries share their file with audio_tracks on
-    # purpose, so they don't count as owners.
-    try:
-        conn  = get_conn()
-        marks = ",".join("?" * len(cands))
-        owned = {r[0] for r in conn.execute(
-            f"SELECT file_path FROM downloaded_videos WHERE file_path IN ({marks}) "
-            f"AND file_path != ? AND status != 'attached'", (*cands, stored))}
-        conn.close()
-    except sqlite3.Error:
-        owned = set()
+    owned = _owned_paths(cands, stored)
     free = [p for p in cands if p not in owned]
     # Two unowned copies: no way to tell which is this entry's, so neither.
     return free[0] if len(free) == 1 else None
@@ -1120,6 +1148,10 @@ def init_db():
     # the channel id may never have been learned.
     if "channel_name" not in [r[1] for r in conn.execute("PRAGMA table_info(channel_uploads)")]:
         conn.execute("ALTER TABLE channel_uploads ADD COLUMN channel_name TEXT")
+    # Those links were once filed under 'videos' without knowing the tab (no
+    # grid position: no scan has placed them), so a Short or a stream looked
+    # gone from the Videos tab.
+    conn.execute("UPDATE channel_uploads SET tab = NULL WHERE tab = 'videos' AND pos IS NULL")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_channel_uploads_ch ON channel_uploads(channel_id)")
     conn.execute('''
         CREATE TABLE IF NOT EXISTS download_jobs (
@@ -1259,8 +1291,9 @@ def _meta_from_ffprobe(file_path):
         "duration":      duration,
         "filesize":      filesize,
         # Written by "Write tags to file" (MKV/WebM only: MP4 drops custom tags).
-        "view_count":    _count(tags.get(_TAG_VIEWS)),
-        "like_count":    _count(tags.get(_TAG_LIKES)),
+        # Files written before the rename carry the old tag names.
+        "view_count":    _count(tags.get(_TAG_VIEWS) or tags.get("channelvault_views")),
+        "like_count":    _count(tags.get(_TAG_LIKES) or tags.get("channelvault_likes")),
     }
 
 
@@ -1337,7 +1370,14 @@ def _extract_cover(file_path, dest_base):
             )
         except Exception:
             return None
-        return dest if os.path.isfile(dest) and os.path.getsize(dest) > 0 else None
+        # Copied out as is, so what the file calls a JPEG can be anything.
+        try:
+            with _open_image(dest):
+                return dest
+        except Exception:
+            with contextlib.suppress(OSError):
+                os.remove(dest)
+            return None
     return None
 
 
@@ -1425,15 +1465,15 @@ def process_video_file(file_path):
                      view_count, like_count, status)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'downloaded')
                 ON CONFLICT(video_id) DO UPDATE SET
-                    title=excluded.title,
+                    title=COALESCE(NULLIF(excluded.title, ''), downloaded_videos.title),
                     source=excluded.source,
-                    channel_name=excluded.channel_name,
-                    url=excluded.url,
+                    channel_name=COALESCE(NULLIF(excluded.channel_name, ''), downloaded_videos.channel_name),
+                    url=COALESCE(excluded.url, downloaded_videos.url),
                     file_path=excluded.file_path,
-                    genre=excluded.genre,
-                    description=excluded.description,
-                    recorded_date=excluded.recorded_date,
-                    duration_secs=excluded.duration_secs,
+                    genre=COALESCE(excluded.genre, downloaded_videos.genre),
+                    description=COALESCE(excluded.description, downloaded_videos.description),
+                    recorded_date=COALESCE(excluded.recorded_date, downloaded_videos.recorded_date),
+                    duration_secs=COALESCE(excluded.duration_secs, downloaded_videos.duration_secs),
                     file_size_bytes=excluded.file_size_bytes,
                     view_count=COALESCE(downloaded_videos.view_count, excluded.view_count),
                     like_count=COALESCE(downloaded_videos.like_count, excluded.like_count),
@@ -1453,6 +1493,9 @@ def process_video_file(file_path):
                     "UPDATE downloaded_videos SET file_size_bytes=? "
                     "WHERE video_id=? AND file_path=? AND file_size_bytes IS NOT ?",
                     (meta.get("filesize"), video_id, file_path, meta.get("filesize")))
+            if not artist:                 # untagged file: the entry may know (it was wanted first)
+                artist = conn.execute("SELECT channel_name FROM downloaded_videos WHERE video_id=?",
+                                      (video_id,)).fetchone()["channel_name"]
             conn.commit()
             conn.close()
 
@@ -1618,16 +1661,42 @@ _handler       = None
 _observer_lock = threading.Lock()
 _db_lock       = threading.Lock()
 
+_watch_retry   = None                         # timer waiting for a missing watch folder
+_WATCH_RETRY_SECS = 30
+
+
+def _observer_alive():
+    return bool(_observer and _observer.is_alive())
+
+
+def _retry_observer(directory):
+    """The watch folder wasn't there (a drive mounted after the app started):
+    look again, unless the library moved on meanwhile."""
+    try:
+        if not _observer_alive() and load_config()["watch_directory"] == directory:
+            if os.path.isdir(directory):
+                clear_media_index()          # its files resolve again too
+            start_observer(directory)
+    except Exception as e:
+        print(f"[watcher] {_clean_err(e)}")
+
+
 def start_observer(directory):
-    global _observer, _handler
+    global _observer, _handler, _watch_retry
     with _observer_lock:
+        if _watch_retry:
+            _watch_retry.cancel()
+            _watch_retry = None
         if _handler:
             _handler.stopped.set()       # its worker drops what's left; a scan picks it up
         if _observer and _observer.is_alive():
             _observer.stop()
             _observer.join()
         if not os.path.isdir(directory):
-            print(f"[watcher] Directory not found: {directory}")
+            print(f"[watcher] Directory not found: {directory} (checking again every {_WATCH_RETRY_SECS}s)")
+            _watch_retry = threading.Timer(_WATCH_RETRY_SECS, _retry_observer, args=(directory,))
+            _watch_retry.daemon = True
+            _watch_retry.start()
             return
         _handler  = VideoDownloadHandler(load_config()["active_profile"])
         _observer = Observer()
@@ -1798,7 +1867,7 @@ def set_config():
             return bad("media_roots must be a list")
         # Don't require existence: a Windows root won't exist when running on
         # Linux (and vice-versa). The resolver skips dead roots at read time.
-        roots = [str(r).strip() for r in roots if str(r).strip()]
+        roots = [os.path.expanduser(str(r).strip()) for r in roots if str(r).strip()]
         bad_root = next((r for r in roots if _system_dir(r)), None)
         if bad_root:
             return bad(f"Not a media folder: {bad_root}")
@@ -1850,10 +1919,13 @@ def set_config():
 
     # Apply.
     if "watch_directory" in body:
+        same = directory == cfg["watch_directory"]
         cfg["watch_directory"] = directory
         save_config(cfg)
         clear_media_index()
-        start_observer(directory)
+        # Restarting the watcher drops the new files it is still waiting on.
+        if not (same and _observer_alive()):
+            start_observer(directory)
 
     if "media_roots" in body:
         cfg["media_roots"] = roots
@@ -1889,17 +1961,35 @@ def set_config():
         save_config(cfg)
 
     if "data_directory" in body:
-        old_db = os.path.join(cfg["data_directory"], "videos.db")
-        new_db = os.path.join(data_dir, "videos.db")
-        if os.path.exists(old_db) and not os.path.exists(new_db):
-            _copy_db(old_db, new_db)
-            # Thumbnails live next to the DB; fetched versions exist nowhere else.
-            for sub in ("artist_thumbs", "artist_avatars", "thumbs", "thumb_versions"):
-                src = os.path.join(cfg["data_directory"], sub)
-                if os.path.isdir(src):
-                    shutil.copytree(src, os.path.join(data_dir, sub), dirs_exist_ok=True)
-        cfg["data_directory"] = data_dir
-        save_config(cfg)
+        old_dir = cfg["data_directory"]
+        old_db  = os.path.join(old_dir, "videos.db")
+        new_db  = os.path.join(data_dir, "videos.db")
+        # The database goes last and appears in one step: a videos.db left by a
+        # copy that failed halfway would be opened as the library on a retry,
+        # as old as that first try.
+        try:
+            copying = os.path.exists(old_db) and not os.path.exists(new_db)
+            if copying:
+                # Thumbnails live next to the DB; fetched versions exist nowhere else.
+                for sub in ("artist_thumbs", "artist_avatars", "thumbs", "thumb_versions"):
+                    src = os.path.join(old_dir, sub)
+                    if os.path.isdir(src):
+                        shutil.copytree(src, os.path.join(data_dir, sub), dirs_exist_ok=True)
+                effects = os.path.join(old_dir, "profile_effects.json")
+                if os.path.isfile(effects):
+                    shutil.copy2(effects, os.path.join(data_dir, "profile_effects.json"))
+            with _db_lock:                 # no write may land in the old one after its copy
+                if copying:
+                    part = new_db + ".copying"
+                    with contextlib.suppress(FileNotFoundError):
+                        os.remove(part)
+                    _copy_db(old_db, part)
+                    os.replace(part, new_db)
+                cfg["data_directory"] = data_dir
+                save_config(cfg)
+        except (OSError, shutil.Error, sqlite3.Error) as e:
+            return jsonify({"ok": False, "error": "Couldn't copy the library there, so it stays where it was: "
+                                                  + _clean_err(e)[:300]}), 500
         open_active_library()
 
     return jsonify({"ok": True, **cfg})
@@ -2354,22 +2444,28 @@ def _oembed_author(video_id):
 
 # Ids asked about this run, so one oEmbed can't answer (members-only, gone)
 # isn't asked again until the next start.
-_channel_asked = set()
+_channel_asked = set()                       # (profile id, video id)
 
 
 def _fill_missing_channels(video_ids=None):
     """Wanted/ignored entries saved without a channel (the page didn't show
     one) get it from oEmbed, so they land under an artist and their link in
     that artist's All uploads. One small request per entry."""
+    with _pinned_profile():                  # a switch halfway must not redirect the writes
+        _fill_channels_pinned(video_ids)
+
+
+def _fill_channels_pinned(video_ids):
+    pid = load_config()["active_profile"]
     conn = get_conn()
     rows = [r["video_id"] for r in conn.execute(
         "SELECT video_id FROM downloaded_videos WHERE status IN ('wanted', 'ignored') "
         "AND (channel_name IS NULL OR channel_name = '') AND COALESCE(source, 'youtube') = 'youtube'")]
     conn.close()
     for vid in rows:
-        if (video_ids is not None and vid not in video_ids) or vid in _channel_asked:
+        if (video_ids is not None and vid not in video_ids) or (pid, vid) in _channel_asked:
             continue
-        _channel_asked.add(vid)
+        _channel_asked.add((pid, vid))
         name = _oembed_author(vid)
         if name:
             conn = get_conn()
@@ -2381,6 +2477,7 @@ def _fill_missing_channels(video_ids=None):
 
 
 @app.post("/channel-scan")
+@_in_one_profile
 def channel_scan():
     """The userscript read a channel tab's grid (Videos/Shorts/Live) while the
     user had it open: every tile's id and view count. Views only grow, and the
@@ -2400,7 +2497,9 @@ def channel_scan():
             n = _count(it.get("views"))
             views[vid] = max(n, views.get(vid) or 0) if n is not None else views.get(vid)
             titles[vid] = _text(it.get("title"), 300) or titles.get(vid)
-    complete = body.get("complete") is True and bool(channel_id) and bool(tab)
+    # An empty grid is a page that didn't load or changed its markup, not a
+    # channel that lost everything.
+    complete = body.get("complete") is True and bool(channel_id) and bool(tab) and bool(views)
 
     with _db_lock:
         conn = get_conn()
@@ -2417,6 +2516,7 @@ def channel_scan():
                     VALUES (?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(video_id) DO UPDATE SET
                         title = COALESCE(excluded.title, channel_uploads.title),
+                        channel_id = excluded.channel_id, tab = excluded.tab,
                         pos = excluded.pos, last_seen = excluded.last_seen, gone_at = NULL
                 ''', (vid, channel_id, titles.get(vid), tab, pos, scan_at, scan_at))
             if complete:
@@ -2540,6 +2640,7 @@ def artist_uploads(name):
             cur["published_at"] = cur["published_at"] or r["published_at"]
             cur["gone_at"] = cur["gone_at"] or r["gone_at"]
             cur["pos"] = cur["pos"] if cur["pos"] is not None else r["pos"]
+            cur["tab"] = cur["tab"] or r["tab"]
     for vid, v in vault.items():
         if vid[-1] not in _YT_LAST_CHARS:
             continue
@@ -2548,6 +2649,7 @@ def artist_uploads(name):
     out = []
     for u in by_id.values():
         v = vault.get(u["video_id"])
+        u["tab"] = u["tab"] or "videos"      # kept from a removed entry: tab never seen
         u["status"] = v["status"] if v else None
         u["title"] = u["title"] or (v["title"] if v else None)
         u["dated"] = (v["dated"] if v else None) or u["first_seen"] or ""
@@ -2687,6 +2789,7 @@ def remove_mark(video_id):
             if row and row["status"] not in ("downloaded", "attached"):
                 _purge_entry(conn, video_id)
         conn.close()
+    _channel_asked.discard((load_config()["active_profile"], video_id))   # marked again: ask again
     return jsonify({"ok": True})
 
 @app.get("/wanted")
@@ -3833,7 +3936,8 @@ def _classify_unavailable(text):
         return "private"
     if ("members-only" in t or "members only" in t or "join this channel" in t):
         return "members"
-    if "not available in your country" in t or "geo" in t and "restrict" in t:
+    # Before "deleted": a block by country is worded "Video unavailable" too.
+    if "in your country" in t or "geo" in t and "restrict" in t:
         return "geo"
     if ("video unavailable" in t or "no longer available" in t
             or "has been removed" in t or "removed by the uploader" in t
@@ -3873,6 +3977,7 @@ def _not_youtube(video_id):
 
 
 @app.post("/fetch-metadata/<vid:video_id>")
+@_in_one_profile
 def fetch_metadata(video_id):
     import json as _json
     if (err := _not_youtube(video_id)):
@@ -3936,7 +4041,8 @@ def fetch_metadata(video_id):
 
 def _keep_link(conn, video_id):
     """Before a YouTube entry leaves the vault (wanted, ignored or downloaded),
-    keep its link in the artist's All uploads list."""
+    keep its link in the artist's All uploads list. Its tab isn't known here
+    (it may be a Short), so no scan of one tab counts it as gone from it."""
     r = conn.execute("SELECT title, channel_name, availability, COALESCE(source, 'youtube') AS source "
                      "FROM downloaded_videos WHERE video_id = ?", (video_id,)).fetchone()
     if not r or r["source"] != "youtube" or video_id[-1] not in _YT_LAST_CHARS:
@@ -3946,7 +4052,7 @@ def _keep_link(conn, video_id):
     gone = r["availability"] in ("deleted", "private", "unavailable")
     conn.execute('''
         INSERT INTO channel_uploads (video_id, channel_id, channel_name, title, tab, gone_at)
-        VALUES (?, ?, ?, ?, 'videos', CASE WHEN ? THEN CURRENT_TIMESTAMP END)
+        VALUES (?, ?, ?, ?, NULL, CASE WHEN ? THEN CURRENT_TIMESTAMP END)
         ON CONFLICT(video_id) DO UPDATE SET
             title = COALESCE(channel_uploads.title, excluded.title),
             channel_name = COALESCE(channel_uploads.channel_name, excluded.channel_name),
@@ -4030,7 +4136,10 @@ def data_quality_duplicates():
                  "WHERE status = 'downloaded' AND file_path IS NOT NULL AND file_size_bytes IS NOT NULL")}
     conn.close()
     found, unknown = {}, []       # path -> id, in walk order
-    for root, _dirs, files in os.walk(watch_dir):
+    for root, dirs, files in os.walk(watch_dir):
+        if ".vaultIgnore" in files:              # not part of the library, as for scans
+            dirs.clear()
+            continue
         for fname in files:
             if not fname.lower().endswith(_LIBRARY_EXTS):
                 continue
@@ -4650,6 +4759,23 @@ def _stream_layout(path):
     return sig, chapters, chapter_tracks
 
 
+_OGG_EXTS = (".opus", ".ogg", ".oga")
+
+
+def _fit_metargs(path, metargs):
+    """metargs in the form path's container takes. Ogg keeps its tags on the
+    audio stream, where they win over file-wide ones, and has one field for
+    both comment and description: the comment holds the link, so the
+    description is left out."""
+    if not path.lower().endswith(_OGG_EXTS):
+        return metargs
+    out = []
+    for value in metargs[1::2]:
+        if not value.startswith("description="):
+            out += ["-metadata:s:a:0", value]
+    return out
+
+
 def _rewrite_tags(path, metargs):
     """Rewrite path's tags in place: ffmpeg stream copy into a temp file next
     to it, check it, swap it over the original. The original stays untouched
@@ -4671,6 +4797,9 @@ def _rewrite_tags_locked(path, metargs):
         st = os.stat(path)
     except OSError as e:
         return _clean_err(e)
+    metargs = _fit_metargs(path, metargs)
+    if not metargs:
+        return "this file type can't hold a description"
     if st.st_nlink > 1:
         return "the file has other hard links, which would keep the old tags; left it untouched"
     folder = os.path.dirname(path) or "."
@@ -4789,11 +4918,15 @@ def import_enrich():
         return jsonify({"ok": False, "error": "this file is already in the library under another link; "
                                               "the link can't be changed here"}), 409
 
+    was = _read_meta(path)
     err = _rewrite_tags(path, metargs)
     if err:
         return jsonify({"ok": False, "error": err}), 500
     meta = _read_meta(path)
     if tracked:
+        # Only what this write changed: the form comes filled with the file's
+        # old tags, which must not undo a title or credit fixed in the library.
+        new = {k: v if v != was.get(k) else None for k, v in meta.items()}
         # A rescan never re-reads a tracked file, so the library row follows here.
         with _db_lock:
             conn = get_conn()
@@ -4805,8 +4938,8 @@ def import_enrich():
                     description = COALESCE(?, description), recorded_date = COALESCE(?, recorded_date),
                     file_size_bytes = ?
                 WHERE video_id = ?
-            ''', (meta.get("title"), _alias_credit(_clean_name(meta.get("artist"))), meta.get("genre"),
-                  meta.get("description"), _norm_date(meta.get("recorded_date")),
+            ''', (new.get("title"), _alias_credit(_clean_name(new.get("artist")), conn), new.get("genre"),
+                  new.get("description"), _norm_date(new.get("recorded_date")),
                   os.path.getsize(path), tracked["video_id"]))
             conn.commit()
             after = conn.execute("SELECT channel_name FROM downloaded_videos WHERE video_id = ?",
@@ -4963,7 +5096,7 @@ def _letterbox_crop(path):
         return _letterbox_cache[key]
     out = None
     try:
-        with _pil_image().open(path) as im:
+        with _open_image(path) as im:
             w, h = im.size
             if h and abs(w / h - 4 / 3) < 0.02:
                 # Rows holding anything brighter than near-black are picture.
@@ -5025,7 +5158,7 @@ def _small_thumb(path, side, crop):
     try:
         cropped = _letterbox_crop(path) if crop else None
         Image = _pil_image()
-        with Image.open(io.BytesIO(cropped) if cropped else path) as im:
+        with _open_image(io.BytesIO(cropped) if cropped else path) as im:
             w, h = im.size
             scale = side / min(w, h) if min(w, h) else 1
             if scale < 0.85:                   # anything less saves too little to re-encode
@@ -5065,22 +5198,25 @@ def _warm_thumb_cache():
         ids = [r["video_id"] for r in conn.execute(
             "SELECT video_id FROM downloaded_videos WHERE status = 'downloaded' ORDER BY downloaded_at DESC")]
         conn.close()
-        made = 0
+        ready = set()
         for vid in ids:
-            path = _latest_thumb_path(vid)
-            if path and _small_thumb(path, _THUMB_SIZES["card"], True):
-                made += 1
+            path  = _latest_thumb_path(vid)
+            small = path and _small_thumb(path, _THUMB_SIZES["card"], True)
+            if small:
+                ready.add(os.path.basename(small))
         # Anything not touched in a month belongs to a source that changed or left.
         cache_dir = _thumb_cache_dir()
         cutoff = time.time() - 30 * 86400
         for f in os.listdir(cache_dir) if os.path.isdir(cache_dir) else ():
+            if f in ready:
+                continue
             fp = os.path.join(cache_dir, f)
             try:
                 if os.path.getatime(fp) < cutoff and os.path.getmtime(fp) < cutoff:
                     os.remove(fp)
             except OSError:
                 pass
-        print(f"[thumbs] {made} card thumbnails ready")
+        print(f"[thumbs] {len(ready)} card thumbnails ready")
     except Exception as e:
         print(f"[thumbs] warm-up stopped: {_clean_err(e)}")
 
@@ -5183,7 +5319,7 @@ def _render_avatar(source, fx, fy, zoom, letterbox):
     from PIL import ImageOps
     Image = _pil_image()
     data = _letterbox_crop(source) if letterbox else None
-    with Image.open(io.BytesIO(data) if data else source) as im:
+    with _open_image(io.BytesIO(data) if data else source) as im:
         im = ImageOps.exif_transpose(im).convert("RGB")
         w, h = im.size
         side = min(w, h) / zoom
@@ -5277,8 +5413,7 @@ def upload_artist_avatar():
         raw = raw.split(",", 1)[-1]
     try:
         blob = base64.b64decode(raw, validate=True)
-        Image = _pil_image()
-        with Image.open(io.BytesIO(blob)) as im:
+        with _open_image(io.BytesIO(blob)) as im:
             ext = _AVATAR_FORMATS.get(im.format)
             im.verify()
     except Exception:
@@ -5467,12 +5602,19 @@ def _pil_image():
     return Image
 
 
+# Pillow goes by a file's content, not its name. Left open to every format it
+# knows, a "cover" that is really PostScript would be run through Ghostscript.
+_IMAGE_FORMATS = ("JPEG", "PNG", "WEBP")
+
+
+def _open_image(source):
+    return _pil_image().open(source, formats=_IMAGE_FORMATS)
+
+
 def _to_webp(raw):
     """Re-encode arbitrary image bytes to webp; None if Pillow can't decode."""
     try:
-        import io
-        Image = _pil_image()
-        img = Image.open(io.BytesIO(raw))
+        img = _open_image(io.BytesIO(raw))
         if img.mode not in ("RGB", "RGBA"):
             img = img.convert("RGB")
         buf = io.BytesIO()
@@ -5514,11 +5656,8 @@ _PHASH_THRESHOLD = 6  # STRONG < d <= this: ambiguous → ask the user (modal)
 def _dhash(img_source):
     """64-bit difference hash from raw bytes or a file path; None if undecodable."""
     try:
-        import io
-        Image = _pil_image()
         src = io.BytesIO(img_source) if isinstance(img_source, (bytes, bytearray)) else img_source
-        img = Image.open(src).convert("L").resize((9, 8))
-        px = list(img.getdata())
+        px = _open_image(src).convert("L").resize((9, 8)).tobytes()
         bits = 0
         for row in range(8):
             base = row * 9
@@ -5543,6 +5682,7 @@ def _phash_min_distance(new_hash, paths):
 
 
 @app.post("/fetch-thumbnail/<vid:video_id>")
+@_in_one_profile
 def fetch_thumbnail(video_id):
     if (err := _not_youtube(video_id)):
         return err
@@ -6125,7 +6265,10 @@ def _store_feed(channel_id, items, error):
                           1 if first else 0, it["published_at"], f"-{_FEED_FRESH_DAYS} days"))
                     # Auto-download (off unless turned on for this creator):
                     # fresh uploads new since the last check, never Shorts.
-                    if not first and not it["is_short"] and _feed_fresh(it["published_at"]):
+                    # One queued before that wasn't out yet stays due however
+                    # long ago its premiere was announced.
+                    if not first and not it["is_short"] and (
+                            _feed_fresh(it["published_at"]) or _dl_waits_for_release(conn, it["video_id"])):
                         queued = _dl_auto_queue(conn, channel_id, it["video_id"], it["title"], new) or queued
                 conn.execute('''
                     INSERT INTO feed_channels (channel_id, checked_at, check_error, seeded)
@@ -6492,7 +6635,11 @@ def _dl_run(job):
     if not path:
         return {"status": "failed",
                 "error": "yt-dlp finished without leaving a video (a download archive in your yt-dlp config?)"}
-    r = _file_into_library(path, load_config()["watch_directory"])
+    watch_dir = load_config()["watch_directory"]
+    if not os.path.isdir(watch_dir):       # filing would recreate it, on the wrong disk
+        return {"status": "failed", "error": f"The library folder {watch_dir} isn't there (drive not mounted?). "
+                                             f"Retry once it is; the file is kept in {folder}"}
+    r = _file_into_library(path, watch_dir)
     if r["status"] == "filed":
         shutil.rmtree(folder, ignore_errors=True)
         return {"status": "done", "file_path": r["dest"]}
@@ -6726,6 +6873,12 @@ def _dl_queue(conn, video_id, title, channel, quality, auto=False):
 _DL_NOT_OUT = "Not out yet (a premiere or a live stream): tried again on the next feed check"
 
 
+def _dl_waits_for_release(conn, video_id):
+    """True for an automatic download that only failed because it wasn't out yet."""
+    return bool(conn.execute("SELECT 1 FROM download_jobs WHERE video_id=? AND auto AND status='failed' AND error=?",
+                             (video_id, _DL_NOT_OUT)).fetchone())
+
+
 def _dl_auto_queue(conn, channel_id, video_id, title, new):
     """An upload in the feed: queue it if its creator has auto-download on and
     it is new, or try again one that wasn't out yet the last time."""
@@ -6743,11 +6896,10 @@ def _dl_auto_queue(conn, channel_id, video_id, title, new):
     have = conn.execute("SELECT status FROM downloaded_videos WHERE video_id=?", (video_id,)).fetchone()
     if have and have["status"] != "wanted":
         return False
-    job = conn.execute("SELECT status, auto, error FROM download_jobs WHERE video_id=?", (video_id,)).fetchone()
-    if job:
+    if conn.execute("SELECT 1 FROM download_jobs WHERE video_id=?", (video_id,)).fetchone():
         # Downloaded, canceled or failed once: not again on its own, except an
         # automatic one that was only waiting for the premiere or stream to end.
-        if not (job["auto"] and job["status"] == "failed" and job["error"] == _DL_NOT_OUT):
+        if not _dl_waits_for_release(conn, video_id):
             return False
     elif not new:
         return False
@@ -6892,6 +7044,8 @@ def cancel_download(job_id):
                          "WHERE id=? AND status='queued'", (job_id,)).rowcount
         conn.commit()
         conn.close()
+        if n:                              # what a pause kept, as canceling a running one drops
+            shutil.rmtree(_dl_folder(job_id), ignore_errors=True)
     return jsonify({"ok": bool(n)}), (200 if n else 404)
 
 
@@ -7090,6 +7244,15 @@ def _rename_artist(conn, src, dst):
                     parts.append(p)
             conn.execute("UPDATE download_jobs SET channel_name = ? WHERE id = ?", (", ".join(parts), j["id"]))
 
+    # And the links kept from removed entries, listed by the credit they had.
+    for u in conn.execute("SELECT video_id, channel_name FROM channel_uploads WHERE instr(channel_name, ?) > 0",
+                          (src,)).fetchall():
+        names = _artist_names(u["channel_name"])
+        if src in names:
+            parts = list(dict.fromkeys(dst if p == src else p for p in names))
+            conn.execute("UPDATE channel_uploads SET channel_name = ? WHERE video_id = ?",
+                         (", ".join(parts), u["video_id"]))
+
     # "Also on": src's group joins dst's, and a group left with one member goes.
     g_src = conn.execute("SELECT group_id FROM artist_links WHERE channel_name = ?", (src,)).fetchone()
     g_dst = conn.execute("SELECT group_id FROM artist_links WHERE channel_name = ?", (dst,)).fetchone()
@@ -7174,6 +7337,7 @@ def rename_artist():
         finally:
             conn.close()
     sync_artist_folders()                  # the thumbnails follow their videos' new name
+    _pfx_rename_artist(src, dst)
     return jsonify({"ok": True, "name": dst, "videos": moved, "merged": merge})
 
 
@@ -7375,9 +7539,12 @@ def create_tag():
         return jsonify({"ok": False, "error": "name required"}), 400
     if len(name) > 60:
         return jsonify({"ok": False, "error": "name too long"}), 400
+    color = _body_str(body, "color")
+    if color and not _HEX_COLOR.fullmatch(color):
+        return jsonify({"ok": False, "error": "color must be #rrggbb"}), 400
     with _db_lock:
         conn = get_conn()
-        tag = _ensure_tag(conn, name, body.get("color"))
+        tag = _ensure_tag(conn, name, color)
         conn.commit()
         conn.close()
     return jsonify({"ok": True, **tag})
@@ -7731,7 +7898,9 @@ def remove_video_tag(video_id, tag_id):
 # ---- chapters ---------------------------------------------------------------
 # Read-only chapters for the player (list, seek bar ticks, current title).
 
-_DESC_CHAPTER_RE = re.compile(r"^\s*(\d{1,2}:\d{2}(?::\d{2})?)\s*[-–:]?\s*(.+)$")
+# "0:00 Intro", "0:00 - Intro", "0:00 - 1:30 Intro" (the end is the next start).
+_DESC_CHAPTER_RE = re.compile(r"^\s*(\d{1,2}:\d{2}(?::\d{2})?)(?:\s*[-–—]\s*\d{1,2}:\d{2}(?::\d{2})?(?![\d:]))?"
+                              r"\s*[-–—:]?\s*(.+)$")
 
 
 def _hms(text):
@@ -7795,7 +7964,7 @@ def get_chapters(video_id):
     except OSError:
         path = mtime = None
     desc = row["description"] or ""
-    key = json.dumps([path, mtime, bool(shutil.which("ffprobe")),
+    key = json.dumps([2, path, mtime, bool(shutil.which("ffprobe")),   # 2: how lists are read
                       hashlib.sha1(desc.encode("utf-8", "replace")).hexdigest()])
     hit = conn.execute("SELECT cache_key, source, chapters FROM video_chapters WHERE video_id = ?",
                        (video_id,)).fetchone()
@@ -7889,21 +8058,32 @@ def _pfx_clean_custom(raw):
     return out[:_PFX_MAX_CUSTOM]
 
 
+class _StylesUnreadable(Exception):
+    pass
+
+
+@app.errorhandler(_StylesUnreadable)
+def _styles_unreadable(e):
+    return jsonify({"ok": False, "error": str(e)}), 409
+
+
+def _pfx_read(path):
+    """(contents, readable). A missing or empty file reads as {}; one that is
+    there but doesn't parse is not the same as empty, and must not be saved over."""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            text = f.read()
+        data = json.loads(text) if text.strip() else {}
+    except FileNotFoundError:
+        return {}, True
+    except (OSError, ValueError):
+        return {}, False
+    return (data, True) if isinstance(data, dict) else ({}, False)
+
+
 def _pfx_load_unlocked():
-    try:
-        with open(_pfx_path(), "r", encoding="utf-8") as f:
-            raw = json.load(f)
-    except (OSError, ValueError):
-        raw = {}
-    if not isinstance(raw, dict):
-        raw = {}
-    try:
-        with open(_pfx_shared_styles_path(), "r", encoding="utf-8") as f:
-            shared_raw = json.load(f)
-    except (OSError, ValueError):
-        shared_raw = {}
-    if not isinstance(shared_raw, dict):
-        shared_raw = {}
+    raw, _ = _pfx_read(_pfx_path())
+    shared_raw, shared_ok = _pfx_read(_pfx_shared_styles_path())
     artists_raw = raw.get("artists")
     artists = (
         {str(k): str(v) for k, v in artists_raw.items() if isinstance(v, str) and v}
@@ -7919,15 +8099,7 @@ def _pfx_load_unlocked():
     shared_bgs = _pfx_clean_custom(shared_raw.get("custom_backgrounds"))
     custom = _pfx_merge_custom(shared_custom, _pfx_clean_custom(raw.get("custom")))
     custom_bgs = _pfx_merge_custom(shared_bgs, _pfx_clean_custom(raw.get("custom_backgrounds")))
-    if len(custom) != len(shared_custom) or len(custom_bgs) != len(shared_bgs):
-        try:
-            _pfx_atomic_write(
-                _pfx_shared_styles_path(),
-                {"custom": custom, "custom_backgrounds": custom_bgs},
-            )
-        except OSError:
-            pass
-    return {
+    state = {
         "enabled": raw.get("enabled", True) is not False,
         "fallback": fallback,
         "artists": artists,
@@ -7935,18 +8107,42 @@ def _pfx_load_unlocked():
         "background": background,
         "custom_backgrounds": custom_bgs,
     }
+    # From before effects were shared: move this profile's own over, once. Left
+    # here as well, one deleted later would come back from this copy.
+    if shared_ok and ("custom" in raw or "custom_backgrounds" in raw):
+        try:
+            if len(custom) != len(shared_custom) or len(custom_bgs) != len(shared_bgs):
+                _pfx_save_shared(state)
+            own  = {e["id"] for k in ("custom", "custom_backgrounds") for e in _pfx_clean_custom(raw.get(k))}
+            if own <= {e["id"] for e in custom + custom_bgs}:       # all of them fit
+                _pfx_save_prefs(state)
+        except OSError:
+            pass
+    return state
 
 
-def _pfx_save_unlocked(state):
+def _pfx_save_shared(state):
+    """The effects and backgrounds themselves, shared with FeedVlt."""
+    path = _pfx_shared_styles_path()
+    if not _pfx_read(path)[1]:
+        raise _StylesUnreadable(f"{path} can't be read, so nothing was saved over it. Fix it or move it away first.")
     _pfx_atomic_write(
-        _pfx_shared_styles_path(),
+        path,
         {
             "custom": state["custom"],
             "custom_backgrounds": state["custom_backgrounds"],
         },
     )
+
+
+def _pfx_save_prefs(state):
+    """What this library uses: which effect where, and the background."""
+    path = _pfx_path()
+    if not _pfx_read(path)[1]:
+        with contextlib.suppress(OSError):
+            os.replace(path, path + ".bak")
     _pfx_atomic_write(
-        _pfx_path(),
+        path,
         {
             "enabled": state["enabled"],
             "fallback": state["fallback"],
@@ -7954,6 +8150,38 @@ def _pfx_save_unlocked(state):
             "background": state["background"],
         },
     )
+
+
+def _pfx_save_unlocked(state):
+    _pfx_save_shared(state)
+    _pfx_save_prefs(state)
+
+
+def _pfx_rename_artist(src, dst):
+    """A renamed artist keeps the effect picked for them."""
+    with _PFX_LOCK:
+        state = _pfx_load_unlocked()
+        effect = state["artists"].pop(src, None)
+        if effect is None:
+            return
+        state["artists"].setdefault(dst, effect)
+        try:
+            _pfx_save_prefs(state)
+        except OSError as e:
+            print(f"[effects] {_clean_err(e)}")
+
+
+def _pfx_preview(doc):
+    """A preview page. It runs the effect's own code, which can come from
+    someone else's pack, and opens by URL alone: sandboxed, it has no origin,
+    so nothing in it can call the API as this app."""
+    resp = Response(doc, mimetype="text/html; charset=utf-8")
+    resp.headers["Content-Security-Policy"] = "sandbox allow-scripts; frame-ancestors 'none'"
+    return resp
+
+
+def _pfx_script_json(value):
+    return json.dumps(value).replace("<", "\\u003c")     # no value can close the script tag
 
 
 @app.get("/profile-effects")
@@ -8068,7 +8296,7 @@ def patch_profile_effects():
                 cur["artists"].pop(key, None)
             elif isinstance(val, str):
                 cur["artists"][key] = val.strip()[:64]
-        _pfx_save_unlocked(cur)
+        _pfx_save_prefs(cur)
         return jsonify({"ok": True, "state": cur})
 
 
@@ -8128,11 +8356,12 @@ def preview_custom_profile_effect(eid):
     h = max(120, min(request.args.get("h", 172, type=int) or 172, 500))
     seed = request.args.get("seed", "Sample Artist") or "Sample Artist"
     avoid = {"x1": 0, "x2": min(w, 340), "y1": 0, "y2": min(h, 130)}
-    init_json = json.dumps({"w": w, "h": h, "avoid": avoid, "seed": seed})
+    init_json = _pfx_script_json({"w": w, "h": h, "avoid": avoid, "seed": seed})
+    esc = html.escape
     safe_css = re.sub(r"</style", r"<\/style", eff.get("css", ""), flags=re.IGNORECASE)
     safe_js = re.sub(r"</script", r"<\/script", eff.get("js", ""), flags=re.IGNORECASE)
     html_doc = f"""<!doctype html>
-<html><head><meta charset="utf-8" /><title>{eff.get("name", "Preview")}</title>
+<html><head><meta charset="utf-8" /><title>{esc(eff.get("name", "Preview"))}</title>
 <style>
   :root {{ --bg:#0c0e14; --surface:#131620; --border:#252b3b; --text:#eef1f7; --muted:#7c859e;
     --accent:#7c6cf6; --accent-hover:#9082ff; --accent-rgb:124,108,246; --glow:#9f93ff; --glow-rgb:159,147,255; }}
@@ -8147,9 +8376,9 @@ def preview_custom_profile_effect(eid):
   #root {{ position:absolute; inset:0; z-index:1; pointer-events:none; overflow:hidden; }}
 </style><style>{safe_css}</style></head>
 <body><div class="banner"><div id="root">{eff.get("html", "")}</div>
-<div class="avatar">{(seed[:1] or "A").upper()}</div>
-<div class="meta"><div style="font-size:20px;font-weight:700">{seed}</div>
-<div style="color:var(--accent-hover);font-size:13.5px">@{(seed.lower().replace(" ", "_"))}</div></div></div>
+<div class="avatar">{esc((seed[:1] or "A").upper())}</div>
+<div class="meta"><div style="font-size:20px;font-weight:700">{esc(seed)}</div>
+<div style="color:var(--accent-hover);font-size:13.5px">@{esc(seed.lower().replace(" ", "_"))}</div></div></div>
 <script>(function(){{
   var INIT={init_json};
   function rng(s){{var v=1,x=s==null?INIT.seed:String(s);for(var i=0;i<x.length;i++)v=(v*31+x.charCodeAt(i))%2147483647||1;return function(){{return(v=(v*16807)%2147483647)/2147483647;}};}}
@@ -8159,7 +8388,7 @@ def preview_custom_profile_effect(eid):
   var P=[];function tell(x,y,i){{var p={{x:x,y:y,inside:i}};ctx.pointer={{x:x,y:y,inside:i}};for(var k=0;k<P.length;k++){{try{{P[k](p);}}catch(_){{}}}}}}window.addEventListener("pointermove",function(e){{var r=ctx.root.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top,i=x>=0&&y>=0&&x<r.width&&y<r.height;if(i||(ctx.pointer&&ctx.pointer.inside))tell(x,y,i);}},{{passive:true}});
   {safe_js}
 }})();</script></body></html>"""
-    return Response(html_doc, mimetype="text/html; charset=utf-8")
+    return _pfx_preview(html_doc)
 
 
 @app.post("/profile-effects/backgrounds")
@@ -8218,11 +8447,11 @@ def preview_custom_background(bid):
         return jsonify({"ok": False, "error": "no such custom background"}), 404
     w = max(320, min(request.args.get("w", 960, type=int) or 960, 1600))
     h = max(240, min(request.args.get("h", 540, type=int) or 540, 1000))
-    init_json = json.dumps({"w": w, "h": h, "avoid": None, "seed": "app-bg"})
+    init_json = _pfx_script_json({"w": w, "h": h, "avoid": None, "seed": "app-bg"})
     safe_css = re.sub(r"</style", r"<\/style", bg.get("css", ""), flags=re.IGNORECASE)
     safe_js = re.sub(r"</script", r"<\/script", bg.get("js", ""), flags=re.IGNORECASE)
     html_doc = f"""<!doctype html>
-<html><head><meta charset="utf-8" /><title>{bg.get("name", "Background Preview")}</title>
+<html><head><meta charset="utf-8" /><title>{html.escape(bg.get("name", "Background Preview"))}</title>
 <style>
   :root {{ --bg:#0c0e14; --surface:#131620; --border:#252b3b; --text:#eef1f7; --muted:#7c859e;
     --accent:#7c6cf6; --accent-rgb:124,108,246; --glow:#9f93ff; --glow-rgb:159,147,255; }}
@@ -8238,7 +8467,7 @@ def preview_custom_background(bid):
   .card {{ height:100px; border-radius:10px; background:rgba(19,22,32,0.75); border:1px solid var(--border); }}
 </style><style>{safe_css}</style></head>
 <body><div class="stage"><div id="root">{bg.get("html", "")}</div>
-<div class="head">{bg.get("name", "Background Preview")}</div>
+<div class="head">{html.escape(bg.get("name", "Background Preview"))}</div>
 <div class="grid"><div class="card"></div><div class="card"></div><div class="card"></div><div class="card"></div><div class="card"></div><div class="card"></div></div></div>
 <script>(function(){{
   var INIT={init_json};
@@ -8249,7 +8478,7 @@ def preview_custom_background(bid):
   var P=[];function tell(x,y,i){{var p={{x:x,y:y,inside:i}};ctx.pointer={{x:x,y:y,inside:i}};for(var k=0;k<P.length;k++){{try{{P[k](p);}}catch(_){{}}}}}}window.addEventListener("pointermove",function(e){{var r=ctx.root.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top,i=x>=0&&y>=0&&x<r.width&&y<r.height;if(i||(ctx.pointer&&ctx.pointer.inside))tell(x,y,i);}},{{passive:true}});
   {safe_js}
 }})();</script></body></html>"""
-    return Response(html_doc, mimetype="text/html; charset=utf-8")
+    return _pfx_preview(html_doc)
 
 
 # ---------------------------------------------------------------------------
@@ -8334,7 +8563,10 @@ def _serve():
     # video or file send holds none. Idle kept-alive connections close after
     # channel_timeout; a progress stream that goes quiet that long is cut too.
     serve(app, host="127.0.0.1", port=PORT, threads=16, channel_timeout=300,
-          connection_limit=200, ident="VidVlt")
+          connection_limit=200, ident="VidVlt",
+          # Refused while it arrives: the guard only runs once a body is in,
+          # and waitress would spool up to 1 GB of it to disk first.
+          max_request_body_size=app.config["MAX_CONTENT_LENGTH"])
 
 
 if __name__ == "__main__":

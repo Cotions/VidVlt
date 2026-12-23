@@ -1,6 +1,8 @@
 import { useState, useEffect, useLayoutEffect, useCallback, useRef } from "react";
+import { createPortal } from "react-dom";
 import { useParams, useNavigate, useSearchParams, Link } from "react-router-dom";
 import { goBack } from "../lib/nav";
+import { useEscape } from "../lib/useEscape";
 import {
   thumbUrl, artistThumbUrl, getThumbnails, fetchThumbnail, thumbnailVersionUrl,
   getSegments, createSegment, updateSegment, deleteSegment, addSegmentTag, removeSegmentTag,
@@ -58,7 +60,7 @@ export default function VideoPage({ videos, tags = [], onTagsChanged, onEdit, on
   const player = usePlayer();
   // Stable callbacks (useCallback in the provider) — safe as effect deps.
   const {
-    openInline, onLeavePage, setPoster, close: closePlayer, setDock, seek, playQueue,
+    openInline, onLeavePage, setPoster, setDock, seek, playQueue,
     setSegments: publishSegments, setChapters: publishChapters,
   } = player;
   // Length only: the position is read by the segment list itself, so a playing
@@ -68,6 +70,9 @@ export default function VideoPage({ videos, tags = [], onTagsChanged, onEdit, on
   const [videoTags,  setVideoTags]  = useState([]);
   const [selectedSeg, setSelectedSeg] = useState(null);
   const [segBusy,    setSegBusy]    = useState(false);
+  // The parts column starts folded so the player gets the full width; the
+  // "Parts" button in the top bar opens it.
+  const [sideOpen,   setSideOpen]   = useState(false);
   const jumpedRef = useRef(null);
   const [fetching,   setFetching]   = useState(false);
   const [elapsed,    setElapsed]    = useState(null);
@@ -76,7 +81,8 @@ export default function VideoPage({ videos, tags = [], onTagsChanged, onEdit, on
   const [thumbIdx,   setThumbIdx]   = useState(0);
   const [thumbBusy,  setThumbBusy]  = useState(false);
   const [thumbMsg,   setThumbMsg]   = useState(null);
-  const [dupPrompt,  setDupPrompt]  = useState(null);
+  const [dupPrompt,  setDupPrompt]  = useState(null);   // { id, preview, distance, current }
+  useEscape(dupPrompt ? () => setDupPrompt(null) : null);
   const audioRef = useRef(null);
   const writeRef = useRef(null);
   const toolsRef = useRef(null);
@@ -100,6 +106,7 @@ export default function VideoPage({ videos, tags = [], onTagsChanged, onEdit, on
 
   useEffect(() => {
     setThumbMsg(null);
+    setDupPrompt(null);
     // Default to the newest thumbnail (last in the list: original first, fetched by age).
     loadThumbs().then(list => { if (idRef.current === id) setThumbIdx(Math.max(0, list.length - 1)); });
   }, [id, loadThumbs]);
@@ -221,10 +228,11 @@ export default function VideoPage({ videos, tags = [], onTagsChanged, onEdit, on
     setThumbMsg(null);
     try {
       const r = await fetchThumbnail(id);
+      if (idRef.current !== id) return;
       if (r.availability) setThumbMsg("Unavailable on YouTube");
       else if (!r.ok)     setThumbMsg("Fetch failed");
       else if (r.reason === "maybe-duplicate") {
-        setDupPrompt({ preview: r.preview, distance: r.distance, current: thumbs[thumbIdx] || thumbUrl(id) });
+        setDupPrompt({ id, preview: r.preview, distance: r.distance, current: thumbs[thumbIdx] || thumbUrl(id) });
       }
       else if (r.added) {
         const list = await loadThumbs();
@@ -243,7 +251,8 @@ export default function VideoPage({ videos, tags = [], onTagsChanged, onEdit, on
     setDupPrompt(null);
     setThumbBusy(true);
     try {
-      const r = await fetchThumbnail(id, true);
+      const r = await fetchThumbnail(dupPrompt.id, true);
+      if (idRef.current !== id) return;
       if (r.availability) setThumbMsg("Unavailable on YouTube");
       else if (!r.ok)     setThumbMsg("Fetch failed");
       else if (r.added) {
@@ -305,11 +314,12 @@ export default function VideoPage({ videos, tags = [], onTagsChanged, onEdit, on
   async function handleDelete() {
     setDeleting(true);
     try {
-      closePlayer();
-      await onDelete(video.video_id);
+      await onDelete(video.video_id);   // the player stops itself once it is gone
       goBack(navigate);
     } catch {
       setDeleting(false);
+      setThumbMsg("Couldn't remove it");
+      setTimeout(() => setThumbMsg(null), 3000);
     }
   }
 
@@ -335,6 +345,17 @@ export default function VideoPage({ videos, tags = [], onTagsChanged, onEdit, on
               <span className="btn-yt-label">Open on {srcName}</span>
             </a>
           )}
+          <button
+            type="button"
+            className={`btn-secondary btn-yt vp-side-toggle${sideOpen ? " is-on" : ""}`}
+            onClick={() => setSideOpen(o => !o)}
+            aria-expanded={sideOpen}
+            title={`${sideOpen ? "Hide" : "Show"} ${chapterList.length ? "chapters and parts" : "parts"}`}
+          >
+            <Icon name="scissors" size={15} />
+            <span className="btn-yt-label">Parts</span>
+            {segments.length > 0 && <span className="page-count">{segments.length}</span>}
+          </button>
           <Menu
             label="More actions"
             items={[
@@ -364,12 +385,12 @@ export default function VideoPage({ videos, tags = [], onTagsChanged, onEdit, on
                 confirm: { text: "Remove this video from the library? Its tags, parts, playlists and watch history go too. The file stays on disk, and a scan adds it back.", yes: "Remove" } },
             ]}
           />
-          <AudioTracks ref={audioRef} hideTrigger videoId={id} duration={playback.duration || video.duration_secs || 0} onLibraryChanged={onTagsChanged} onCount={setTrackCount} />
+          <AudioTracks key={id} ref={audioRef} hideTrigger videoId={id} duration={playback.duration || video.duration_secs || 0} onLibraryChanged={onTagsChanged} onCount={setTrackCount} />
           {video.file_path && <WriteTags ref={writeRef} hideTrigger key={video.video_id} videoId={video.video_id} />}
         </div>
       </div>
 
-      <div className="vp-layout">
+      <div className={`vp-layout${sideOpen ? "" : " is-folded"}`}>
       <div className="vp-main">
       <div className="vp-player-wrap">
         {player.error ? (
@@ -440,8 +461,10 @@ export default function VideoPage({ videos, tags = [], onTagsChanged, onEdit, on
           videoRef={player.videoRef}
           playbackKey={player.activeId}
           onSeek={secs => seek(secs)}
+          visible={sideOpen}
         />
         <SegmentList
+          key={id}
           segments={segments}
           chapters={chapterList}
           allTags={tags}
@@ -465,7 +488,8 @@ export default function VideoPage({ videos, tags = [], onTagsChanged, onEdit, on
       {description && <div className="vp-after"><Description key={id} text={description} /></div>}
       </div>
 
-      {dupPrompt && (
+      {/* On <body>: inside the card the player shell would paint over it. */}
+      {dupPrompt && createPortal(
         <div className="modal-overlay" onClick={() => setDupPrompt(null)}>
           <div className="modal modal-wide" onClick={e => e.stopPropagation()}>
             <div className="modal-header">
@@ -491,7 +515,8 @@ export default function VideoPage({ videos, tags = [], onTagsChanged, onEdit, on
               <button className="btn-primary" onClick={confirmSaveThumb}>Keep both</button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

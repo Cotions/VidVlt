@@ -132,7 +132,6 @@ export function watchBeacon(id, data) {
     return true;
   } catch { return false; }
 }
-export function getWatchHistory()  { return get("/watch-history"); }
 export function exportCsvUrl()     { return `${BASE}/export/csv`; }
 export function exportJsonUrl()    { return `${BASE}/export/json`; }
 // A chosen picture keeps its URL, so the version saved this session rides

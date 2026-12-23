@@ -33,6 +33,12 @@ import os
 import sys
 import time
 
+# The installed app's config, not a leftover backend/config.json in this checkout.
+_CONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+                       "vlt", "vidvlt", "config.json")
+if "VIDVLT_CONFIG" not in os.environ and os.path.isfile(_CONFIG):
+    os.environ["VIDVLT_CONFIG"] = _CONFIG
+
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "backend"))
 import tracker  # noqa: E402  (config, path resolution and helpers, same rules as the app)
 

@@ -94,21 +94,31 @@ pkg_manager() {
   else return 1; fi
 }
 
+# node_modules is installed again when package.json or the lockfile is newer
+# than the last install (a pull that bumps a dependency), not only when missing.
+ui_deps() {
+  local pm="$1" front="$ROOT/frontend" stamp="$ROOT/frontend/node_modules/.deps-ok"
+  if [ -f "$stamp" ] && [ ! "$front/package.json" -nt "$stamp" ] && [ ! "$front/bun.lock" -nt "$stamp" ]; then return 0; fi
+  say "Installing UI dependencies ($pm)"
+  (cd "$front" && if [ "$pm" = bun ]; then bun install --frozen-lockfile; else npm install; fi)
+  touch "$stamp"
+}
+
 ui_is_stale() {
   [ ! -f "$DIST/index.html" ] && return 0
-  [ -n "$(find "$ROOT/frontend/src" "$ROOT/frontend/index.html" -newer "$DIST/index.html" -print -quit 2>/dev/null)" ]
+  [ -n "$(find "$ROOT/frontend/src" "$ROOT/frontend/index.html" "$ROOT/frontend/package.json" "$ROOT/frontend/bun.lock" -newer "$DIST/index.html" -print -quit 2>/dev/null)" ]
 }
 
 build_ui() {
   local pm; pm="$(pkg_manager)" || die "Need bun or npm to build the UI"
-  [ -d "$ROOT/frontend/node_modules" ] || { say "Installing UI dependencies ($pm)"; (cd "$ROOT/frontend" && if [ "$pm" = bun ]; then bun install --frozen-lockfile; else npm install; fi); }
+  ui_deps "$pm"
   say "Building UI ($pm)"
   (cd "$ROOT/frontend" && "$pm" run build)
 }
 
 if [ "$MODE" = dev ]; then
   pm="$(pkg_manager)" || die "Need bun or npm for dev mode"
-  [ -d "$ROOT/frontend/node_modules" ] || (cd "$ROOT/frontend" && if [ "$pm" = bun ]; then bun install --frozen-lockfile; else npm install; fi)
+  ui_deps "$pm"
   say "Starting Vite dev server"
   (cd "$ROOT/frontend" && "$pm" run dev) &
   VITE_PID=$!

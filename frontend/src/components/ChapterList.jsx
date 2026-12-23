@@ -10,7 +10,7 @@ import Icon from "./Icon";
    (or reach tags and search) on their own. A chapter one of your parts lines
    up with says so; any other can be copied into a part with one click. */
 export default function ChapterList({ chapters = [], source, videoRef, playbackKey, onSeek,
-                                      parts = [], busy = false, onMakePart, onShowPart }) {
+                                      parts = [], busy = false, onMakePart, onShowPart, visible = true }) {
   const [current, setCurrent] = useState(-1);
   const listRef = useRef(null);
 
@@ -33,7 +33,7 @@ export default function ChapterList({ chapters = [], source, videoRef, playbackK
     if (!row) return;
     if (row.offsetTop < box.scrollTop || row.offsetTop + row.offsetHeight > box.scrollTop + box.clientHeight)
       box.scrollTop = row.offsetTop - box.clientHeight / 2 + row.offsetHeight / 2;
-  }, [current]);
+  }, [current, visible]);   // folded away it has no height to scroll
 
   if (!chapters.length) return null;
   return (

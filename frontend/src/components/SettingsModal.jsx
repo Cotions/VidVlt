@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import WatchFolder from "./WatchFolder";
 import YtdlpSettings from "./YtdlpSettings";
 import AppearanceSettings from "./AppearanceSettings";
@@ -17,9 +17,15 @@ export default function SettingsModal({ onClose, initialDir, initialDataDir, ini
   useEscape(onClose);
   const [quitAsk, setQuitAsk] = useState(false);
   const [tab, setTab] = useState(initialTab);
+  // A text selection dragged out of a field and let go outside is not a click there.
+  const downOnBackdrop = useRef(false);
 
   return (
-    <div className="modal-overlay" onClick={e => e.target === e.currentTarget && onClose()}>
+    <div
+      className="modal-overlay"
+      onMouseDown={e => { downOnBackdrop.current = e.target === e.currentTarget; }}
+      onClick={e => { if (downOnBackdrop.current && e.target === e.currentTarget) onClose(); }}
+    >
       <div className="modal modal-settings">
         <div className="modal-header">
           <span className="modal-title">Settings</span>

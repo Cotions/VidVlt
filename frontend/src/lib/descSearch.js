@@ -11,6 +11,7 @@ const EMPTY = new Set();
 const cache = new Map();          // folded query -> Set of video ids
 let state = { q: "", ids: EMPTY };
 const listeners = new Set();
+let wanted = "";                  // the query last asked for
 let timer = null;
 let inflight = null;
 
@@ -18,12 +19,17 @@ function emit(next) { state = next; listeners.forEach(f => f()); }
 function subscribe(f) { listeners.add(f); return () => listeners.delete(f); }
 
 function want(q) {
-  if (q === state.q) return;
+  wanted = q;
   clearTimeout(timer);
   inflight?.abort();
+  if (q === state.q) return;
   if (q.length < 2) { emit({ q, ids: EMPTY }); return; }
   if (cache.has(q)) { emit({ q, ids: cache.get(q) }); return; }
   // Typing: ask once the keys pause, not on every one.
+  ask(q);
+}
+
+function ask(q) {
   timer = setTimeout(() => {
     const ctl = new AbortController();
     inflight = ctl;
@@ -36,8 +42,14 @@ function want(q) {
   }, 180);
 }
 
-// A description edited or fetched since: old answers may be wrong now.
-export function clearDescriptionHits() { cache.clear(); state = { q: "", ids: EMPTY }; }
+// A description edited or fetched since: old answers may be wrong now. The query
+// on screen is asked again; its old matches stay up until the new ones arrive.
+export function clearDescriptionHits() {
+  cache.clear();
+  clearTimeout(timer);
+  inflight?.abort();
+  if (wanted.length >= 2) ask(wanted);
+}
 
 export function useDescriptionHits(query) {
   const q = fold(query).trim();

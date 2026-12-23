@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VidVlt
 // @namespace    https://github.com/Cotions/vidvlt
-// @version      1.15.0
+// @version      1.15.1
 // @description  Shows a badge on YouTube videos you've downloaded locally via VidVlt
 // @author       Cotions
 // @match        https://www.youtube.com/*
@@ -1084,7 +1084,7 @@ function channelFromPage() {
       }
       return null;
     }
-    const browse = pageWin.document.querySelector("ytd-browse[page-subtype='channels']");
+    const browse = pageWin.document.querySelector("ytd-browse[page-subtype='channels']:not([hidden])");
     const cm = browse && browse.data && browse.data.metadata && browse.data.metadata.channelMetadataRenderer;
     if (cm && cm.externalId) return { channel_id: cm.externalId, channel_name: cm.title };
   } catch (_) { /* nothing to report */ }
@@ -1201,7 +1201,9 @@ async function loadWholeGrid(state, onProgress) {
     const more = g && g.querySelector("ytd-continuation-item-renderer");
     if (n === last) {
       stuck++;
-      if (!more && stuck >= 2) return true;
+      // Nothing drawn at all is a page still loading or a layout this script
+      // doesn't know, never proof that the channel is empty.
+      if (n && !more && stuck >= 2) return true;
       if (stuck >= 12) return false;          // still a spinner after ~15 s
     } else {
       stuck = 0;

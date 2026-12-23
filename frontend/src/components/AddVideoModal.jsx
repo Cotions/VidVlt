@@ -48,6 +48,24 @@ export default function AddVideoModal({ onClose, onAdded, initialVideo = null })
   const [err,  setErr]  = useState(null);
   const [busy, setBusy] = useState(false);
   const downOnBackdrop = useRef(false);
+  const askedRef = useRef(null);                       // the id last looked up; a slower, older answer is dropped
+  const autoRef  = useRef({ title: "", channel: "" }); // what a lookup filled in
+
+  // Another link: the last one's looked-up title and channel aren't this
+  // video's. What was typed by hand, or read from the file, stays.
+  function changeUrl(value) {
+    setUrlInput(value);
+    setFetchStatus(null);
+    if (isEdit) return;
+    askedRef.current = null;
+    const auto = autoRef.current, id = extractVideoId(value);
+    setForm(f => (!f.video_id || f.video_id === id ? f : {
+      ...f,
+      video_id: "", url: "",
+      title:        f.title === auto.title ? "" : f.title,
+      channel_name: f.channel_name === auto.channel ? "" : f.channel_name,
+    }));
+  }
 
   function set(k, v) { setForm(f => ({ ...f, [k]: v })); }
 
@@ -64,6 +82,7 @@ export default function AddVideoModal({ onClose, onAdded, initialVideo = null })
     }
     setErr(null);
 
+    askedRef.current = id;
     setFetchStatus("loading");
     try {
       const res = await fetch(
@@ -71,6 +90,8 @@ export default function AddVideoModal({ onClose, onAdded, initialVideo = null })
       );
       if (!res.ok) throw new Error();
       const data = await res.json();
+      if (askedRef.current !== id) return;
+      autoRef.current = { title: data.title || "", channel: data.author_name || "" };
       setForm(f => ({
         ...f,
         video_id:     id,
@@ -80,6 +101,7 @@ export default function AddVideoModal({ onClose, onAdded, initialVideo = null })
       }));
       setFetchStatus("ok");
     } catch {
+      if (askedRef.current !== id) return;
       setForm(f => ({
         ...f,
         video_id: id,
@@ -126,7 +148,7 @@ export default function AddVideoModal({ onClose, onAdded, initialVideo = null })
     const payload = isEdit
       ? { ...form, video_id: initialVideo.video_id, url: editingOther ? link : form.url, edit: true }
       : ytId
-        ? { ...form, video_id: ytId, url: form.url || `https://www.youtube.com/watch?v=${ytId}` }
+        ? { ...form, video_id: ytId, url: `https://www.youtube.com/watch?v=${ytId}` }
         : { ...form, video_id: "", url: link };
     if (!payload.video_id && !payload.url && !payload.file_path.trim()) {
       setErr("Paste a video link, or pick the local file.");
@@ -162,12 +184,11 @@ export default function AddVideoModal({ onClose, onAdded, initialVideo = null })
                   type="text"
                   placeholder={editingOther ? "https://… (optional)" : "https://www.youtube.com/watch?v=… or video ID"}
                   value={urlInput}
-                  onChange={e => { setUrlInput(e.target.value); setFetchStatus(null); }}
+                  onChange={e => changeUrl(e.target.value)}
                   onBlur={handleUrlBlur}
                   onPaste={e => {
                     const pasted = e.clipboardData.getData("text");
-                    setUrlInput(pasted);
-                    setFetchStatus(null);
+                    changeUrl(pasted);
                     if (!isEdit) setTimeout(() => fetchMeta(pasted), 0);
                     e.preventDefault();
                   }}

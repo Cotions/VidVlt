@@ -7,6 +7,7 @@ export default function PlaylistsPage({ playlists, query, onCreatePlaylist, onDe
   const navigate = useNavigate();
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
+  const [err,  setErr]  = useState(null);
 
   const q = (query || "").trim().toLowerCase();
   const shown = q ? playlists.filter(pl => pl.name.toLowerCase().includes(q)) : playlists;
@@ -16,12 +17,21 @@ export default function PlaylistsPage({ playlists, query, onCreatePlaylist, onDe
     const n = name.trim();
     if (!n) return;
     setBusy(true);
+    setErr(null);
     try {
       await onCreatePlaylist(n);
       setName("");
+    } catch {
+      setErr("Couldn't create the playlist.");
     } finally {
       setBusy(false);
     }
+  }
+
+  async function handleDelete(pl) {
+    if (!window.confirm(`Delete playlist "${pl.name}"? The videos stay in the library.`)) return;
+    setErr(null);
+    try { await onDeletePlaylist(pl.id); } catch { setErr(`Couldn't delete "${pl.name}".`); }
   }
 
   return (
@@ -39,6 +49,7 @@ export default function PlaylistsPage({ playlists, query, onCreatePlaylist, onDe
         />
         <button className="btn-secondary" type="submit" disabled={busy || !name.trim()}>Create</button>
       </form>
+      {err && <div className="msg show err" role="alert">{err}</div>}
       {shown.length === 0 ? (
         <div className="empty" style={{ marginTop: 14 }}>
           {q ? "No matching playlists." : "No playlists yet. Make one here, or use Add to playlist on any video."}
@@ -65,10 +76,7 @@ export default function PlaylistsPage({ playlists, query, onCreatePlaylist, onDe
               <button
                 className="del-btn del-btn-danger"
                 title="Delete playlist"
-                onClick={e => {
-                  e.stopPropagation();
-                  if (window.confirm(`Delete playlist "${pl.name}"? The videos stay in the library.`)) onDeletePlaylist(pl.id);
-                }}
+                onClick={e => { e.stopPropagation(); handleDelete(pl); }}
               >
                 <Icon name="trash" />
               </button>
