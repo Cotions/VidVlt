@@ -20,8 +20,12 @@ drive the local API.
   the 11 character URL-safe shape before it reaches the filesystem.
 - **Sanitised scraped links.** Creator links captured from a channel's About
   panel keep only `http`/`https`, both when stored and when rendered.
-- **Bounded decoders.** Network images are size-capped before Pillow decodes
-  them, and `ffprobe`/`ffmpeg`/`yt-dlp` subprocess calls all carry timeouts.
+- **Sandboxed effect previews.** Effects are user-supplied HTML. Their previews
+  are served with a `sandbox` policy, so they run in an origin of their own and
+  can't call the API as the dashboard.
+- **Bounded decoders.** Images are size-capped before Pillow decodes them and
+  only JPEG, PNG and WebP are accepted (other formats can start helper programs
+  such as Ghostscript), and `ffprobe`/`ffmpeg`/`yt-dlp` subprocess calls all carry timeouts.
 - **Reproducible releases.** Python dependencies are pinned exactly, GitHub
   Actions are pinned to commit SHAs, and each release ships a build provenance
   attestation you can check with

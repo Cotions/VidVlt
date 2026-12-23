@@ -18,6 +18,7 @@ EOF
 VIDVLT_CONFIG="$WORK/config.json" \
 VIDVLT_PORT="$PORT" \
 VIDVLT_NO_BROWSER=1 \
+VLT_STYLES_DIR="$WORK/styles" \
 "$BIN" &
 PID=$!
 trap 'kill $PID 2>/dev/null || true' EXIT
@@ -86,6 +87,12 @@ expect 403 /videos/aaaaaaaaaaa/audio-tracks
 expect 200 /videos/aaaaaaaaaaa/audio-tracks -H "$H"
 expect 400 /videos/aaaaaaaaaaa/audio-tracks -X POST -H "$H" -H 'Content-Type: application/json' -d '{"file_path":"/etc/passwd"}'
 expect 404 /audio-track/999999
+
+echo "-- effect previews run in an opaque origin, never as the app"
+expect 200 /profile-effects/backgrounds -X POST -H "$H" -H 'Content-Type: application/json' -d '{"id":"custom-smoke","name":"smoke","html":"<i></i>"}'
+if curl -s -D - -o /dev/null "http://localhost:$PORT/profile-effects/backgrounds/preview/custom-smoke" \
+     | grep -i '^content-security-policy:' | grep -q 'sandbox allow-scripts'; then echo "✓ preview is sandboxed"
+else echo "✗ preview has no sandbox policy"; fail=1; fi
 
 echo "-- no CORS grant, ever"
 if curl -s -D - -o /dev/null -H 'Origin: http://evil.example' -H "$H" http://localhost:$PORT/config \

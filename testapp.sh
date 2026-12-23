@@ -59,11 +59,14 @@ profiles = c.get("profiles") or [{"id": "default", **{k: c[k] for k in ("watch_d
 active = next((p for p in profiles if p.get("id") == c.get("active_profile")), profiles[0])
 '
 
-read -r LIVE_DATA LIVE_WATCH < <(
-  python3 -c "$PROFILES_PY
-print(active[\"data_directory\"], active.get(\"watch_directory\", \"\"))" "$LIVE_CONFIG"
-)
+LIVE_DATA="$(python3 -c "$PROFILES_PY
+print(active[\"data_directory\"])" "$LIVE_CONFIG")"
+[ -n "$LIVE_DATA" ] || die "No data_directory in $LIVE_CONFIG."
 TEST_DATA="${VIDVLT_TEST_DATA:-${LIVE_DATA%/}-test}"
+
+# Saved effects are shared with the live app (and FeedVlt): this instance gets a copy.
+LIVE_STYLES="${VLT_STYLES_DIR:-$_CFG_BASE/vlt/styles}"
+TEST_STYLES="$TEST_DATA/styles"
 
 [ "$TEST_DATA" != "$LIVE_DATA" ] || die "Test data dir must differ from the live one ($LIVE_DATA)."
 
@@ -134,6 +137,11 @@ for pair in "${OTHER_DATA[@]}"; do
   fi
 done
 
+if [ ! -d "$TEST_STYLES" ]; then
+  mkdir -p "$TEST_STYLES"
+  [ -d "$LIVE_STYLES" ] && cp -a "$LIVE_STYLES/." "$TEST_STYLES/"
+fi
+
 # --- write the test config (never config.json, so the live app can't see it) --
 python3 - "$TEST_CONFIG" "$LIVE_CONFIG" "$TEST_DATA" <<'PY'
 import json, sys
@@ -152,16 +160,26 @@ json.dump(c, open(out, "w"), indent=2)
 PY
 say "Test config at $TEST_CONFIG (data_directory → $TEST_DATA)"
 
+# node_modules is installed again when package.json or the lockfile is newer
+# than the last install (a pull that bumps a dependency), not only when missing.
+ui_deps() {
+  local pm="$1" front="$ROOT/frontend" stamp="$ROOT/frontend/node_modules/.deps-ok"
+  if [ -f "$stamp" ] && [ ! "$front/package.json" -nt "$stamp" ] && [ ! "$front/bun.lock" -nt "$stamp" ]; then return 0; fi
+  say "Installing UI dependencies ($pm)"
+  (cd "$front" && if [ "$pm" = bun ]; then bun install --frozen-lockfile; else npm install; fi)
+  touch "$stamp"
+}
+
 # --- UI must be built from the current source -----------------------------
 # Testing UI changes against an old build tests nothing, so rebuild when any
 # source file is newer than the build.
 DIST="$ROOT/frontend/dist"
 if [ ! -f "$DIST/index.html" ] || \
-   [ -n "$(find "$ROOT/frontend/src" "$ROOT/frontend/index.html" -newer "$DIST/index.html" -print -quit 2>/dev/null)" ]; then
+   [ -n "$(find "$ROOT/frontend/src" "$ROOT/frontend/index.html" "$ROOT/frontend/package.json" "$ROOT/frontend/bun.lock" -newer "$DIST/index.html" -print -quit 2>/dev/null)" ]; then
   if command -v bun &>/dev/null; then PM=bun
   elif command -v npm &>/dev/null; then PM=npm
   else die "UI build is missing or stale and neither bun nor npm is installed."; fi
-  [ -d "$ROOT/frontend/node_modules" ] || { say "Installing UI dependencies ($PM)"; (cd "$ROOT/frontend" && if [ "$PM" = bun ]; then bun install --frozen-lockfile; else npm install; fi); }
+  ui_deps "$PM"
   say "UI source changed since the last build: rebuilding ($PM)"
   (cd "$ROOT/frontend" && "$PM" run build)
 fi
@@ -172,7 +190,7 @@ if python3 -c "import socket,sys; s=socket.socket(); sys.exit(0 if s.connect_ex(
 fi
 
 # --- launch ----------------------------------------------------------------
-CMD=(env "VIDVLT_CONFIG=$TEST_CONFIG" "VIDVLT_PORT=$PORT" "VIDVLT_NO_BROWSER=1"
+CMD=(env "VIDVLT_CONFIG=$TEST_CONFIG" "VIDVLT_PORT=$PORT" "VIDVLT_NO_BROWSER=1" "VLT_STYLES_DIR=$TEST_STYLES"
      "$VENV/bin/python" "$ROOT/backend/tracker.py")
 
 if [ "$SANDBOX" = yes ]; then
@@ -182,6 +200,7 @@ if [ "$SANDBOX" = yes ]; then
   RO=()
   for r in "${MEDIA_ROOTS[@]}"; do RO+=(--ro-bind "$r" "$r"); done
   [ -d "$LIVE_DATA" ] && RO+=(--ro-bind "$LIVE_DATA" "$LIVE_DATA")
+  [ -d "$LIVE_STYLES" ] && RO+=(--ro-bind "$LIVE_STYLES" "$LIVE_STYLES")
   for pair in "${OTHER_DATA[@]}"; do
     IFS=$'\t' read -r live _test <<< "$pair"
     [ -d "$live" ] && RO+=(--ro-bind "$live" "$live")
