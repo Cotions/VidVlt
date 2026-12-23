@@ -29,6 +29,10 @@ const AudioTracks = forwardRef(function AudioTracks({ videoId, duration, onLibra
   const [msg,      setMsg]      = useState(null);   // { text, bad }
   const [adding,   setAdding]   = useState(null);   // file_path being attached
   const [confirmId, setConfirmId] = useState(null);
+  // Attaching or browsing can answer after the page moved on: what comes back
+  // then must not switch the sound of the video playing now.
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const saveRef   = useRef(null);
   const pendingRef = useRef(null);   // { id, offset } waiting for the debounce
   const btnRef    = useRef(null);
@@ -111,7 +115,7 @@ const AudioTracks = forwardRef(function AudioTracks({ videoId, duration, onLibra
       }
       await load();
       setSuggest(s => (s || []).filter(x => x.file_path !== filePath));
-      selectAudioTrack(r.track);
+      if (alive.current) selectAudioTrack(r.track);
       // The file was its own library entry; as a soundtrack it no longer is.
       if (r.hidden?.length) {
         onLibraryChanged?.();

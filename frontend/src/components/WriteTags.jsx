@@ -46,6 +46,7 @@ const WriteTags = forwardRef(function WriteTags({ videoId, hideTrigger = false }
       // The server only writes if this is still exactly what it would write.
       const expect = plan.changes.map(c => ({ tag: c.tag, library: c.library }));
       const r = await writeTags(videoId, { expect });
+      if (r?.ok === false) throw Object.assign(new Error("write refused"), { detail: r.error });
       setPlan(p => ({ ...p, changes: [] }));
       reloadSource(videoId);
       setMsg({

@@ -35,6 +35,8 @@ export function describeLink(url) {
   const segs = u.pathname.split("/").filter(Boolean);
   // Paths like /c/<name>, /user/<name>, /invite/<code> carry the name second.
   const seg = ["c", "user", "channel", "invite", "profile", "artist", "paypalme"].includes(segs[0]?.toLowerCase()) ? segs[1] : segs[0];
-  const detail = seg ? decodeURIComponent(seg).replace(/^@/, "") : host;
+  let name = seg;
+  try { name = seg && decodeURIComponent(seg); } catch { /* a stray "%": show it as it is */ }
+  const detail = name ? name.replace(/^@/, "") : host;
   return { key: p.key, label: p.label, color: p.color, detail };
 }

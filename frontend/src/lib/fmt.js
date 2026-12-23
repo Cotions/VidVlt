@@ -15,11 +15,6 @@ export function fmtBytes(bytes) {
   return `${i === 0 ? n : n.toFixed(1)} ${units[i]}`;
 }
 
-export function fmtDate(ts) {
-  if (!ts) return "—";
-  return new Date(ts).toLocaleDateString("en-CA");
-}
-
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /* Upload dates reach us in whatever shape the source used — yt-dlp writes

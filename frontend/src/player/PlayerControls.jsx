@@ -249,6 +249,7 @@ export default function PlayerControls({ compact = false }) {
   // ---- keyboard -----------------------------------------------------------
   useEffect(() => {
     function onKey(e) {
+      if (e.defaultPrevented) return;   // an open menu already used it
       if (!activeId || e.metaKey || e.ctrlKey || e.altKey) return;
       if (help && e.key === "Escape") { setHelp(false); e.preventDefault(); return; }
       const t = e.target;

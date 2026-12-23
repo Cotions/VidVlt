@@ -165,19 +165,25 @@ function ArtistPageBody({ videos, wanted, ignored, query, rating: ratingSettings
   const pageCount = Math.max(1, Math.ceil(artistVideos.length / PAGE_SIZE));
   const safePage = Math.min(page, pageCount);
   const pageVideos = artistVideos.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
-  const artistWanted  = useMemo(() => wanted.filter(v => artistsOf(v).includes(artist)), [wanted, artist]);
-  const artistIgnored = useMemo(() => ignored.filter(v => artistsOf(v).includes(artist)), [ignored, artist]);
+  // The search covers every tab; `all` is the channel without it.
+  const all = useMemo(() => {
+    const own = list => list.filter(v => artistsOf(v).includes(artist));
+    return { videos: own(videos), wanted: own(wanted), skipped: own(ignored) };
+  }, [videos, wanted, ignored, artist]);
+  const artistWanted  = useMemo(() => all.wanted.filter(v => videoMatches(v, q)),  [all, q]);
+  const artistIgnored = useMemo(() => all.skipped.filter(v => videoMatches(v, q)), [all, q]);
   // A YouTube channel even with nothing downloaded yet: wanted or skipped
   // entries are enough to follow it (the userscript can already have).
-  const onYouTube = [...artistVideos, ...artistWanted, ...artistIgnored].some(isYouTube);
+  const onYouTube = [...all.videos, ...all.wanted, ...all.skipped].some(isYouTube);
 
   // Videos / Wanted / Ignored (still "skipped" in the URL, so old links work). In the URL so Back and a refresh keep the tab;
   // a tab with nothing left in it falls back to the first that has something.
   const counts = { videos: artistVideos.length, wanted: artistWanted.length, skipped: artistIgnored.length };
   const asked  = params.get("tab");
   // No tab asked for: the first one with something in it.
-  const first  = ["videos", "wanted", "skipped"].find(k => counts[k]) || "videos";
-  const tab    = counts[asked] ? asked : first;
+  const TAB_KEYS = ["videos", "wanted", "skipped"];
+  const first  = TAB_KEYS.find(k => counts[k]) || TAB_KEYS.find(k => all[k].length) || "videos";
+  const tab    = all[asked]?.length ? asked : first;
   function openTab(next) {
     setParams(p => {
       const n = new URLSearchParams(p);
@@ -185,7 +191,7 @@ function ArtistPageBody({ videos, wanted, ignored, query, rating: ratingSettings
       return n;
     }, { replace: true });
   }
-  const showTabs = counts.wanted > 0 || counts.skipped > 0;
+  const showTabs = all.wanted.length > 0 || all.skipped.length > 0;
 
   const descOpen = descOpenFor === artist;
   const setDescOpen = f => setDescOpenFor(f(descOpen) ? artist : null);
@@ -427,12 +433,12 @@ function ArtistPageBody({ videos, wanted, ignored, query, rating: ratingSettings
         </div>
       )}
 
-      {tab === "videos" && artistVideos.length === 0 && showTabs && (
-        <div className="empty">No downloaded videos yet{q ? " match the search" : ""}.</div>
-      )}
-
-      {artistVideos.length === 0 && artistWanted.length === 0 && artistIgnored.length === 0 && (
-        <div className="empty">No videos found for this artist.</div>
+      {counts[tab] === 0 && (
+        <div className="empty">
+          {all[tab].length > 0 ? "Nothing here matches the search."
+            : showTabs ? "No downloaded videos yet."
+            : "No videos found for this artist."}
+        </div>
       )}
 
       {pickingPicture && (

@@ -104,7 +104,7 @@ export default function ProfileSettings({ onChanged }) {
                     autoFocus
                     value={editing.name}
                     onChange={e => setEditing({ ...editing, name: e.target.value })}
-                    onKeyDown={e => { if (e.key === "Enter") handleRename(); if (e.key === "Escape") setEditing(null); }}
+                    onKeyDown={e => { if (e.key === "Enter") handleRename(); if (e.key === "Escape") { e.stopPropagation(); setEditing(null); } }}
                   />
                   <button className="btn-primary" onClick={handleRename}>Save</button>
                   <button className="btn-ghost" onClick={() => setEditing(null)}>Cancel</button>
