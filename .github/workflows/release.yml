@@ -91,6 +91,9 @@ jobs:
           name: VidVlt ${{ steps.v.outputs.version }}
           generate_release_notes: true
           draft: false
+          # A tag like v1.0.0-rc1. The in-app updater follows "latest", which
+          # leaves pre-releases out, so one never lands on everybody.
+          prerelease: ${{ contains(steps.v.outputs.version, '-') }}
           body: |
             ## Install (Linux x86_64)
 

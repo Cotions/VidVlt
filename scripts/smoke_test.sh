@@ -94,6 +94,14 @@ if curl -s -D - -o /dev/null "http://localhost:$PORT/profile-effects/backgrounds
      | grep -i '^content-security-policy:' | grep -q 'sandbox allow-scripts'; then echo "✓ preview is sandboxed"
 else echo "✗ preview has no sandbox policy"; fail=1; fi
 
+echo "-- updates sit behind the header; the switch takes true or false only"
+expect 403 /update
+expect 200 /update                 -H "$H"
+expect 403 /update/install         -X POST
+expect 403 /update/check           -X POST
+expect 400 /update/settings        -X POST -H "$H" -H 'Content-Type: application/json' -d '{"auto":"yes"}'
+expect 200 /update/settings        -X POST -H "$H" -H 'Content-Type: application/json' -d '{"auto":false}'
+
 echo "-- no CORS grant, ever"
 if curl -s -D - -o /dev/null -H 'Origin: http://evil.example' -H "$H" http://localhost:$PORT/config \
      | grep -qi 'access-control-allow'; then echo "✗ CORS header present"; fail=1; else echo "✓ no CORS headers"; fi

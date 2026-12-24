@@ -8,12 +8,14 @@ It describes what the project *is now*, not what it was originally specced to be
 A local-first vault for YouTube videos you downloaded yourself. A Flask backend
 indexes the files, a React dashboard browses them, and a Tampermonkey userscript
 badges videos on youtube.com that you already have. Everything runs on
-`127.0.0.1`; there is no server, no account and no telemetry.
+`127.0.0.1`; there is no server, no account and no telemetry. The installed binary
+asks GitHub once a day for the newest release (Settings → Updates turns it off).
 
 ## Layout
 
 ```
 backend/tracker.py     Everything server-side: schema, API, file watcher, SPA serving
+backend/updater.py     In-app update from GitHub releases; the same file as in FeedVlt
 frontend/src/          React 18 + Vite dashboard (built to frontend/dist)
 userscript/            The Tampermonkey script
 packaging/             PyInstaller spec, desktop entry, icon
@@ -156,6 +158,15 @@ Werkzeug dropped its shutdown function in 2.1 and the watcher is a daemon
 thread, so there is nothing to unwind; each request commits its own
 transaction, so skipping atexit costs nothing. The UI swaps the whole app for a
 farewell screen, which also unmounts the player and stops the audio.
+
+**Updating.** `updater.py` downloads the release binary beside the running one,
+checks its checksum and its `--version`, then `os.execve`s into it: same pid,
+same terminal. A frozen program reads its modules out of its own file as they
+are first imported, so nothing may run between replacing that file and the exec.
+`_stop_work` is shared with Quit. The page polls `/update` and reloads when the
+version changes (`lib/updates.js`). A local build carries `git describe` in a
+`VERSION` file (the spec writes it), so it counts as newer than the release it
+came after. Keep the file identical to FeedVlt's; its tests are there.
 
 ## Frontend conventions
 
