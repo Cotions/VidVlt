@@ -42,6 +42,24 @@ chmod +x vidvlt
 
 One file, ~19 MB. It carries its own Python runtime, the backend and the dashboard, and opens `http://localhost:3360` on start. Install `zenity` for the folder-picker buttons (`sudo apt install zenity`).
 
+### Updates
+
+The installed binary updates itself. Once a day it asks GitHub which release is
+the newest; when there is one, **Update VidVlt** shows up in the sidebar.
+**Settings → Updates** has the button to check right away, the one to update,
+and the switch for the daily check. Nothing installs until you press **Update
+and restart**: the new binary is downloaded, checked against the release's
+`SHA256SUMS.txt` and started once to see that it runs here, then it takes the
+old one's place and the page reloads.
+
+The version before stays beside it as `vidvlt.old`. To go back, quit and:
+
+```bash
+mv ~/.local/bin/vidvlt.old ~/.local/bin/vidvlt
+```
+
+A copy running from source updates with `git pull` instead.
+
 ### One click, from source
 
 ```bash
@@ -336,7 +354,7 @@ VidVlt/
 | `./bundle.sh` | Build `dist/vidvlt` locally |
 | `./release.sh v0.1.0` | Tag and push; CI builds and publishes the release |
 
-CI (`.github/workflows/ci.yml`) lints the UI, builds the bundle and smoke-tests the running binary on every push and PR. Tagging `v*` triggers `release.yml`, which stamps the version into the binary, builds on Ubuntu 22.04 (low glibc floor, so it runs on older distros) and attaches the binary, a `.tar.gz` and `SHA256SUMS.txt` to the GitHub release.
+CI (`.github/workflows/ci.yml`) lints the UI, builds the bundle and smoke-tests the running binary on every push and PR. Only a release reaches people through the in-app update, so merging alone changes nothing for them; a tag like `v1.0.0-rc1` becomes a pre-release, which the update leaves out. Tagging `v*` triggers `release.yml`, which stamps the version into the binary, builds on Ubuntu 22.04 (low glibc floor, so it runs on older distros) and attaches the binary, a `.tar.gz` and `SHA256SUMS.txt` to the GitHub release.
 
 Every release also carries a build provenance attestation. To prove a download came out of this repository's CI rather than somewhere else:
 
@@ -506,3 +524,7 @@ Video ids must be the 11 character YouTube shape; anything else is a 404.
 | POST | `/import/enrich` | Write tags into the file itself with ffmpeg |
 | GET | `/userscript/vidvlt.user.js` | The userscript, always fresh |
 | POST | `/shutdown` | Stop the backend and exit (the sidebar's Quit button) |
+| GET | `/update` | This version, the newest release, and the update under way |
+| POST | `/update/check` | Ask GitHub for the newest release now |
+| POST | `/update/install` | Download the newest release, then restart into it |
+| POST | `/update/settings` | `{"auto": false}` turns the daily check off |

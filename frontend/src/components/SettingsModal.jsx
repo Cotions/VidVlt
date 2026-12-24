@@ -3,6 +3,7 @@ import WatchFolder from "./WatchFolder";
 import YtdlpSettings from "./YtdlpSettings";
 import AppearanceSettings from "./AppearanceSettings";
 import ProfileSettings from "./ProfileSettings";
+import UpdateSettings from "./UpdateSettings";
 import Icon from "./Icon";
 import { useEscape } from "../lib/useEscape";
 
@@ -11,9 +12,10 @@ const TABS = [
   { id: "profiles",   label: "Profiles",   icon: "users" },
   { id: "youtube",    label: "YouTube",    icon: "download" },
   { id: "appearance", label: "Appearance", icon: "palette" },
+  { id: "updates",    label: "Updates",    icon: "refresh" },
 ];
 
-export default function SettingsModal({ onClose, initialDir, initialDataDir, initialRoots, onScanDone, onProfilesChanged, rating, onRatingSaved, initialTab = "library", onQuit }) {
+export default function SettingsModal({ onClose, initialDir, initialDataDir, initialRoots, onScanDone, onProfilesChanged, rating, onRatingSaved, initialTab = "library", updates, onQuit }) {
   useEscape(onClose);
   const [quitAsk, setQuitAsk] = useState(false);
   const [tab, setTab] = useState(initialTab);
@@ -40,6 +42,7 @@ export default function SettingsModal({ onClose, initialDir, initialDataDir, ini
                 onClick={() => setTab(t.id)}
               >
                 <Icon name={t.icon} size={15} />{t.label}
+                {t.id === "updates" && updates.status?.available && <span className="update-dot" title="A new version is out" />}
               </button>
             ))}
             {onQuit && (quitAsk ? (
@@ -77,6 +80,11 @@ export default function SettingsModal({ onClose, initialDir, initialDataDir, ini
             {tab === "appearance" && (
               <div className="watch-folder-body">
                 <AppearanceSettings rating={rating} onRatingSaved={onRatingSaved} />
+              </div>
+            )}
+            {tab === "updates" && (
+              <div className="watch-folder-body">
+                <UpdateSettings updates={updates} />
               </div>
             )}
           </div>

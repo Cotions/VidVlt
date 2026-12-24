@@ -32,7 +32,7 @@ ui_deps() {
 }
 
 if [ "${1:-}" = "--uninstall" ]; then
-  rm -f "$BIN_DIR/vidvlt" "$ICON_DIR/vidvlt.svg" "$APP_DIR/VidVlt.desktop"
+  rm -f "$BIN_DIR/vidvlt" "$BIN_DIR/vidvlt.old" "$ICON_DIR/vidvlt.svg" "$APP_DIR/VidVlt.desktop"
   command -v update-desktop-database &>/dev/null && update-desktop-database "$APP_DIR" || true
   say "Uninstalled. Your config and database were left untouched."
   exit 0

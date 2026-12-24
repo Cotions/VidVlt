@@ -31,6 +31,13 @@ drive the local API.
   attestation you can check with
   `gh attestation verify vidvlt-linux-x86_64 --repo Cotions/VidVlt`.
 
+- **Careful updates.** The app installs a release only when you press the button.
+  It downloads from this repository over HTTPS, refuses a file that doesn't match
+  the release's `SHA256SUMS.txt`, and keeps the version before as `vidvlt.old`.
+  The checksum comes from the same release, so it catches a damaged download, not
+  a compromised GitHub account; the provenance attestation above is the check for
+  that, by hand.
+
 ## What it does not do
 
 - No login. Anyone with a shell on your machine can talk to the port. That is

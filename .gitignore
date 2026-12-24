@@ -4,6 +4,7 @@ venv/
 __pycache__/
 backend/videos.db
 backend/config.json
+backend/config.updates.json
 
 backend/video_tracker.db
 

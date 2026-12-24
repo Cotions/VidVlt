@@ -38,6 +38,7 @@ from tinytag import TinyTag
 from watchdog.observers import Observer
 from watchdog.events import FileSystemEventHandler
 from flask import Flask, jsonify, request, send_from_directory, Response, stream_with_context
+import updater
 
 FROZEN          = getattr(sys, "frozen", False)
 BUNDLE_DIR      = getattr(sys, "_MEIPASS", "")
@@ -89,6 +90,9 @@ USERSCRIPT_DIR  = os.path.join(BUNDLE_DIR, "userscript") if FROZEN else os.path.
 PORT            = int(os.environ.get("VIDVLT_PORT", "3360"))
 # Release builds rewrite this line with the tag being built.
 __version__     = "0.0.0-dev"
+if FROZEN and __version__.endswith("-dev"):
+    # Built with ./bundle.sh: the release it comes after, and its commit.
+    __version__ = updater.built_version(BUNDLE_DIR) or __version__
 DEFAULT_WATCH   = os.path.join(os.path.expanduser("~"), "Downloads")
 DEFAULT_DATA    = os.path.join(
     os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share"),
@@ -206,9 +210,10 @@ PROFILE_HEADER = "X-VidVlt-Profile"
 # then keeps sending them until it updates itself to vidvlt.user.js.
 LEGACY_CSRF_HEADER    = "X-ChannelVault"
 LEGACY_PROFILE_HEADER = "X-ChannelVault-Profile"
-# Writes that are fine from any tab: switching itself, quitting, and progress
-# (pinned to its session's own library).
-_PROFILE_FREE_ENDPOINTS = {"activate_profile", "shutdown_app", "watch_progress"}
+# Writes that are fine from any tab: switching itself, quitting, updating the
+# app, and progress (pinned to its session's own library).
+_PROFILE_FREE_ENDPOINTS = {"activate_profile", "shutdown_app", "watch_progress",
+                           "update_check", "update_install", "update_settings"}
 
 # Flask endpoint names (the view function names) that may be fetched by URL
 # alone. Keep this list short; add to it only for things loaded via src/href.
@@ -8513,6 +8518,20 @@ def preview_custom_background(bid):
 # Shutdown
 # ---------------------------------------------------------------------------
 
+def _stop_work():
+    """Make it safe for the process to end, by a quit or an update.
+
+    A move or rename is a file operation plus a commit, so the locks around
+    those are taken: this waits for one in progress (up to a limit) and no new
+    one can start. They are never released; the process ends next."""
+    with _observer_lock:
+        if _observer:
+            _observer.stop()
+    _dl_stop_live()
+    for lock in (_filing_lock, _config_write_lock, _db_lock):
+        lock.acquire(timeout=15)
+
+
 @app.route("/shutdown", methods=["POST"])
 def shutdown_app():
     """Quit the app from the dashboard.
@@ -8521,22 +8540,59 @@ def shutdown_app():
     daemon thread, so there is nothing to unwind: exit the process. The timer
     exists only so Flask can flush this response before the interpreter dies.
     os._exit skips atexit handlers, which is safe here because every request
-    commits its own SQLite transaction. A move or rename is a file operation
-    plus a commit, so the locks around those are taken first: exiting waits
-    for one in progress (up to a limit) and no new one can start.
+    commits its own SQLite transaction; _stop_work waits for one under way.
     """
     def quit_now():
-        with _observer_lock:
-            if _observer:
-                _observer.stop()
-        _dl_stop_live()
-        for lock in (_filing_lock, _config_write_lock, _db_lock):
-            lock.acquire(timeout=15)
+        _stop_work()
         os._exit(0)
 
     threading.Timer(0.4, quit_now).start()
     print("[api] Shutdown requested from the dashboard")
     return jsonify({"ok": True})
+
+
+# ---------------------------------------------------------------------------
+# Updates (updater.py): the installed binary replaces itself with a release
+# ---------------------------------------------------------------------------
+
+_updater = updater.Updater(
+    name="VidVlt", repo="Cotions/VidVlt", version=__version__,
+    # Beside the config and named after it, so a second instance keeps its own.
+    state_path=os.path.splitext(CONFIG_PATH)[0] + ".updates.json",
+    before_restart=_stop_work, no_browser_env="VIDVLT_NO_BROWSER",
+)
+
+
+@app.get("/update")
+def update_status():
+    return jsonify(_updater.status())
+
+
+@app.post("/update/check")
+def update_check():
+    try:
+        _updater.check()
+    except updater.UpdateError as e:
+        return jsonify({**_updater.status(), "ok": False, "error": str(e)})
+    return jsonify(_updater.status())
+
+
+@app.post("/update/install")
+def update_install():
+    try:
+        _updater.install()
+    except updater.UpdateError as e:
+        return jsonify({**_updater.status(), "ok": False, "error": str(e)}), 409
+    return jsonify(_updater.status())
+
+
+@app.post("/update/settings")
+def update_settings():
+    auto = (request.get_json(silent=True) or {}).get("auto")
+    if not isinstance(auto, bool):
+        return jsonify({"ok": False, "error": "auto must be true or false"}), 400
+    _updater.set_auto(auto)
+    return jsonify(_updater.status())
 
 
 # ---------------------------------------------------------------------------
@@ -8634,6 +8690,7 @@ if __name__ == "__main__":
     threading.Thread(target=_download_loop, daemon=True).start()
     threading.Thread(target=_warm_thumb_cache, daemon=True).start()
     threading.Thread(target=_fill_missing_channels, daemon=True).start()
+    _updater.start()
     atexit.register(_dl_stop_live)       # Ctrl+C
     if "--no-browser" not in sys.argv and os.environ.get("VIDVLT_NO_BROWSER") != "1":
         threading.Timer(1.2, lambda: webbrowser.open(url)).start()

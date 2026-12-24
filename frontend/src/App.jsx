@@ -27,6 +27,7 @@ import DownloadQueue from "./components/DownloadQueue";
 import SideDownloads from "./components/SideDownloads";
 import { onDownloadDone } from "./lib/downloads";
 import { clearDescriptionHits } from "./lib/descSearch";
+import { useUpdates } from "./lib/updates";
 
 // A deleted tag must leave the Home filter too, or the grid filters on an id
 // nothing carries.
@@ -74,6 +75,7 @@ export default function App() {
   // header next to search, so the selection lives up here.
   const [tagIds,    setTagIds]    = useState([]);
   const [quit,        setQuit]        = useState(false);
+  const updates = useUpdates();
   const searchRef = useRef(null);
   const location  = useLocation();
   const navigate  = useNavigate();
@@ -352,6 +354,21 @@ export default function App() {
     );
   }
 
+  // The backend is being replaced: nothing on the page could answer. The page
+  // reloads by itself once the new version is up (lib/updates.js).
+  if (updates.restart) {
+    const lost = updates.restart === "lost";
+    return (
+      <div className="quit-screen" role="status">
+        <span className="quit-mark"><Icon name="vault" size={26} /></span>
+        <h2>{lost ? "VidVlt didn’t come back" : "Updating VidVlt"}</h2>
+        <p>{lost
+          ? "Start it again from your app menu. This page picks up as soon as it answers."
+          : "It is starting again with the new version. This page reloads by itself in a moment."}</p>
+      </div>
+    );
+  }
+
   return (
     <PlayerProvider onCompleted={handleWatched}>
       <CyberBackground />
@@ -412,7 +429,8 @@ export default function App() {
           onProfilesChanged={loadProfiles}
           rating={cfg.rating}
           onRatingSaved={r => setCfg(c => ({ ...c, rating: r }))}
-          initialTab={showWatchFolder === "profiles" ? "profiles" : "library"}
+          initialTab={typeof showWatchFolder === "string" ? showWatchFolder : "library"}
+          updates={updates}
           onQuit={handleQuit}
         />
       )}
@@ -445,6 +463,11 @@ export default function App() {
           <NavLink to="/stats" className="side-link"><Icon name="chart" />Stats</NavLink>
           <NavLink to="/data-quality" className="side-link"><Icon name="pulse" />Library check</NavLink>
           <button className="side-link" onClick={() => setShowWatchFolder(true)}><Icon name="settings" />Settings</button>
+          {updates.status?.available && (
+            <button className="side-link side-update" onClick={() => { setNavOpen(false); setShowWatchFolder("updates"); }} title={`VidVlt ${updates.status.latest} is out`}>
+              <Icon name="refresh" />Update VidVlt
+            </button>
+          )}
           <SideDownloads />
         </nav>
 
