@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { PackImportModal } from "vlt-ui";
-import {
-  downloadPackFile, exportBundlePack, isPresetThemeId, resolveUniqueId,
-} from "vlt-ui/pack";
+import { downloadPackFile, exportBundlePack } from "vlt-ui/pack";
 import "vlt-ui/styles/pack.css";
 import Icon from "./Icon";
 import EffectStudio from "./EffectStudio";
@@ -11,7 +9,7 @@ import {
   getCustomThemes, palette, saveCustomThemes, setActiveTheme, themeColors,
 } from "../lib/theme";
 import {
-  useEffectPrefs, getAllBackgrounds, getAllEffects, getBackgroundById, getEffectById,
+  useEffectPrefs, getAllEffects, getBackgroundById, getEffectById,
   setEffectsEnabled, setFallbackEffect,
   saveCustomEffect, deleteCustomEffect,
   setActiveBackground, saveCustomBackground, deleteCustomBackground,
@@ -20,7 +18,7 @@ import {
   BG_STARTER_TEMPLATES, BUILTIN_BACKGROUNDS, BUILTIN_EFFECTS, STARTER_TEMPLATES,
 } from "../lib/effectBuiltins";
 import { Stars } from "./Rating";
-import { saveRatingSettings } from "../lib/api";
+import { getCreators, saveRatingSettings } from "../lib/api";
 import { bandsProblem, DEFAULT_RATING, MAX_RATING, starsShort, withBand } from "../lib/rating";
 
 // Which palette variable each pinnable role shows when left on auto.
@@ -254,8 +252,7 @@ function ProfileEffectSettings() {
   }
 
   async function handleSave(draft) {
-    const saved = await saveCustomEffect(draft);
-    if (!draft.id && prefs.enabled) setFallbackEffect(saved.id);
+    await saveCustomEffect(draft);
     setStudio(null);
   }
 
@@ -338,7 +335,7 @@ function ProfileEffectSettings() {
       )}
 
       <div className="field-hint" style={{ marginTop: "10px" }}>
-        Pick a different effect for one artist with the sparkle button on their profile, or duplicate any effect to tweak its HTML, CSS, and JS live.
+        Pick a different effect or color for one artist with the sparkle button on their profile, or duplicate any effect to tweak its HTML, CSS, and JS live.
         {picked > 0 && ` ${picked} artist${picked === 1 ? " has" : "s have"} their own pick.`}
       </div>
 
@@ -455,6 +452,11 @@ function RatingSettings({ saved, onSaved }) {
   );
 }
 
+// Artists with a banner to put an effect on.
+async function loadCreators() {
+  return (await getCreators()).map(c => ({ key: c.channel_name, name: c.channel_name }));
+}
+
 export default function AppearanceSettings({ rating, onRatingSaved }) {
   const prefs = useEffectPrefs();
   const [custom, setCustom] = useState(getCustomThemes);
@@ -500,57 +502,10 @@ export default function AppearanceSettings({ rating, onRatingSaved }) {
     if (activeId === theme.id) pick(PRESETS[0]);
   }
 
-  function installThemeItem(item, collisionMode, activate) {
-    const stored = getCustomThemes();
-    const taken = new Set([...PRESETS.map(p => p.id), ...stored.map(t => t.id)]);
-    const id = isPresetThemeId(item.id) || (collisionMode === "copy" && stored.some(t => t.id === item.id))
-      ? resolveUniqueId(item.id, taken)
-      : item.id;
-    const nextTheme = { ...item, id };
-    const list = stored.some(c => c.id === id)
-      ? stored.map(c => (c.id === id ? nextTheme : c))
-      : [...stored, nextTheme];
-    saveCustomThemes(list);
+  // Installed themes, and an app theme switched from the Style Bank.
+  function rereadThemes() {
     setCustom(getCustomThemes());
-    if (activate) pick(nextTheme);
-  }
-
-  async function installEffectItem(item, kind, collisionMode, activate) {
-    const existingList = kind === "background" ? getAllBackgrounds(prefs) : getAllEffects(prefs);
-    const builtinIds = new Set((kind === "background" ? BUILTIN_BACKGROUNDS : BUILTIN_EFFECTS).map(x => x.id));
-    const customIds = new Set((kind === "background" ? (prefs.custom_backgrounds || []) : (prefs.custom || [])).map(x => x.id));
-    const taken = new Set(existingList.map(x => x.id));
-    const id = builtinIds.has(item.id) || (collisionMode === "copy" && customIds.has(item.id))
-      ? resolveUniqueId(item.id, taken)
-      : item.id;
-    const draft = { id, name: item.name, hint: item.hint || "", html: item.html || "", css: item.css || "", js: item.js || "" };
-    if (kind === "background") {
-      await saveCustomBackground(draft, { activate });
-    } else {
-      const saved = await saveCustomEffect(draft);
-      if (activate) {
-        setEffectsEnabled(true);
-        setFallbackEffect(saved.id);
-      }
-    }
-  }
-
-  async function handleInstallPack(pack, { collisionMode, activate }) {
-    if (pack.kind === "theme") {
-      installThemeItem({ id: pack.id, name: pack.name, ...pack.payload }, collisionMode, activate);
-    } else if (pack.kind === "profile-effect" || pack.kind === "background") {
-      await installEffectItem({ id: pack.id, name: pack.name, hint: pack.hint, ...pack.payload }, pack.kind, collisionMode, activate);
-    } else if (pack.kind === "bundle") {
-      if (pack.payload.theme) {
-        installThemeItem(pack.payload.theme, collisionMode, activate);
-      }
-      if (pack.payload.background) {
-        await installEffectItem(pack.payload.background, "background", collisionMode, activate);
-      }
-      if (pack.payload.profileEffect) {
-        await installEffectItem(pack.payload.profileEffect, "profile-effect", collisionMode, activate);
-      }
-    }
+    setActiveId(getActiveId());
   }
 
   function handleExportBundle() {
@@ -642,7 +597,9 @@ export default function AppearanceSettings({ rating, onRatingSaved }) {
       {packModalOpen && (
         <PackImportModal
           existingIds={existingIds}
-          onInstall={handleInstallPack}
+          onChange={rereadThemes}
+          loadCreators={loadCreators}
+          entityLabel="artist"
           onClose={() => setPackModalOpen(false)}
           bankStorageKey="cv:pack-bank-url"
         />

@@ -29,7 +29,7 @@ import ArtistRename from "../components/ArtistRename";
 import AvatarPicker from "../components/AvatarPicker";
 import ProfileEffect from "../components/ProfileEffect";
 import ProfileEffectMenu from "../components/ProfileEffectMenu";
-import { useEffectPrefs, resolveEffect } from "../lib/profileEffects";
+import { useEffectPrefs, creatorCardStyle, resolveCreatorColor, resolveEffect } from "../lib/profileEffects";
 
 // Remount per name: the previous one's data, errors and in-flight requests
 // must never show on the next.
@@ -300,8 +300,8 @@ function ArtistPageBody({ videos, wanted, ignored, query, rating: ratingSettings
       </div>}
 
       {creator && (
-        <div className="creator-profile">
-          {effect && <ProfileEffect effect={effect} seed={artist} />}
+        <div className="creator-profile" style={creatorCardStyle(effectPrefs, artist)}>
+          {effect && <ProfileEffect effect={effect} seed={artist} color={resolveCreatorColor(effectPrefs, artist)} />}
           {effectPrefs.enabled && <ProfileEffectMenu artist={artist} prefs={effectPrefs} />}
           <div className="creator-profile-top">
             <button className="creator-profile-avatar-btn" onClick={() => setPickingPicture(true)} title="Choose this artist's picture">
