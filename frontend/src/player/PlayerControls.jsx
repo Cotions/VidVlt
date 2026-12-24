@@ -416,7 +416,9 @@ export default function PlayerControls({ compact = false }) {
             aria-label="Volume"
             title="Volume. Past 100% the sound runs through a gain stage — turn the leveller on if it distorts."
           />
-          {(boosted || muted) && <span className="cv-vol-num">{volPct}%</span>}
+          {/* Always there: appearing at 100% would push the slider out from
+              under the pointer dragging it, and the volume with it. */}
+          <span className="cv-vol-num">{volPct}%</span>
         </span>
 
         {/* One gear for the settings a viewer touches now and then, the way

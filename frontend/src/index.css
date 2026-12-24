@@ -1742,7 +1742,9 @@ button:disabled { opacity: 0.5; cursor: default; }
 }
 .cv-vol-num {
   font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums;
-  color: rgba(255, 255, 255, 0.85); min-width: 38px; text-align: right;
+  color: rgba(255, 255, 255, 0.85); text-align: right;
+  /* One width for every value, so the slider beside it never moves. */
+  flex: none; width: 40px;
 }
 /* Past 100% the gain stage is doing the work — say so rather than let it
    surprise the next video. */
