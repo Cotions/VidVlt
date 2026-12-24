@@ -7995,6 +7995,7 @@ _PFX_LOCK = threading.Lock()
 _PFX_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 _PFX_MAX_CODE = 200_000
 _PFX_MAX_CUSTOM = 100
+_PFX_COLOR_RE = re.compile(r"^#[0-9a-f]{6}$")
 
 
 def _pfx_path():
@@ -8058,6 +8059,19 @@ def _pfx_clean_custom(raw):
     return out[:_PFX_MAX_CUSTOM]
 
 
+def _pfx_clean_colors(raw):
+    """{artist: {"color": "#rrggbb", "whole": bool}}: the artist's own color, and
+    whether it repaints their whole effect or only the app-colored parts."""
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for name, v in raw.items():
+        color = str(v.get("color") or "").lower() if isinstance(v, dict) else ""
+        if _PFX_COLOR_RE.fullmatch(color):
+            out[str(name)] = {"color": color, "whole": v.get("whole") is not False}
+    return out
+
+
 class _StylesUnreadable(Exception):
     pass
 
@@ -8103,6 +8117,7 @@ def _pfx_load_unlocked():
         "enabled": raw.get("enabled", True) is not False,
         "fallback": fallback,
         "artists": artists,
+        "colors": _pfx_clean_colors(raw.get("colors")),
         "custom": custom,
         "background": background,
         "custom_backgrounds": custom_bgs,
@@ -8147,6 +8162,7 @@ def _pfx_save_prefs(state):
             "enabled": state["enabled"],
             "fallback": state["fallback"],
             "artists": state["artists"],
+            "colors": state["colors"],
             "background": state["background"],
         },
     )
@@ -8158,13 +8174,16 @@ def _pfx_save_unlocked(state):
 
 
 def _pfx_rename_artist(src, dst):
-    """A renamed artist keeps the effect picked for them."""
+    """A renamed artist keeps the effect and color picked for them."""
     with _PFX_LOCK:
         state = _pfx_load_unlocked()
-        effect = state["artists"].pop(src, None)
-        if effect is None:
+        moved = False
+        for picks in (state["artists"], state["colors"]):
+            if src in picks:
+                picks.setdefault(dst, picks.pop(src))
+                moved = True
+        if not moved:
             return
-        state["artists"].setdefault(dst, effect)
         try:
             _pfx_save_prefs(state)
         except OSError as e:
@@ -8215,6 +8234,8 @@ def agent_profile_effects():
                     "fallback": "string effect id or 'none' (optional)",
                     "artist": "string artist name (optional, pairs with 'effect')",
                     "effect": "string effect id, 'none', or null to reset (optional)",
+                    "color": "string #rrggbb for that artist's card and effect, or null to follow the app theme (optional, pairs with 'artist')",
+                    "color_whole": "bool, repaint the whole effect in the color (default) or only its app-colored parts (optional, pairs with 'color')",
                     "background": "string background id or 'none' (optional)",
                 },
             },
@@ -8262,6 +8283,7 @@ def agent_profile_effects():
             "default_effect": state["fallback"],
             "active_background": state["background"],
             "artists": state["artists"],
+            "colors": state["colors"],
             "custom_effects": [
                 {"id": e["id"], "name": e["name"], "hint": e["hint"], "preview_url": f"{base}/profile-effects/preview/{e['id']}"}
                 for e in state["custom"]
@@ -8292,7 +8314,13 @@ def patch_profile_effects():
         if "artist" in body:
             key = str(body["artist"])
             val = body.get("effect")
-            if val is None or val == "":
+            if "color" in body:
+                cur["colors"].pop(key, None)
+                cur["colors"].update(_pfx_clean_colors(
+                    {key: {"color": body["color"], "whole": body.get("color_whole")}}))
+            if "effect" not in body and "color" in body:
+                pass                            # only the color changes
+            elif val is None or val == "":
                 cur["artists"].pop(key, None)
             elif isinstance(val, str):
                 cur["artists"][key] = val.strip()[:64]
