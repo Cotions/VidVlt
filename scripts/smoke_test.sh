@@ -30,6 +30,7 @@ VIDVLT_CONFIG="$WORK/config.json" \
 VIDVLT_PORT="$PORT" \
 VIDVLT_NO_BROWSER=1 \
 VLT_STYLES_DIR="$WORK/styles" \
+VLT_TOOLS_DIR="$WORK/tools" \
 "$BIN" &
 PID=$!
 trap 'kill $PID 2>/dev/null || true' EXIT
@@ -112,6 +113,12 @@ expect 403 /update/install         -X POST
 expect 403 /update/check           -X POST
 expect 400 /update/settings        -X POST -H "$H" -H 'Content-Type: application/json' -d '{"auto":"yes"}'
 expect 200 /update/settings        -X POST -H "$H" -H 'Content-Type: application/json' -d '{"auto":false}'
+
+echo "-- yt-dlp's updates too"
+expect 403 /ytdlp/update
+expect 200 /ytdlp/update           -H "$H"
+expect 403 /ytdlp/update/install   -X POST
+expect 403 /ytdlp/update/check     -X POST
 
 echo "-- programs it starts don't get the bundle's libraries"
 expect 200 /ytdlp/status           -H "$H"

@@ -664,6 +664,9 @@ button:disabled { opacity: 0.5; cursor: default; }
 .update-notes { display: inline-flex; align-items: center; gap: 4px; margin-left: 12px; font-size: 13px; color: var(--accent-text); }
 .update-notes:hover { text-decoration: underline; }
 .update-progress { width: 100%; height: 6px; accent-color: var(--accent); }
+.link-btn { padding: 0; border: 0; background: none; font: inherit; color: var(--accent-text); cursor: pointer; }
+.link-btn:hover { text-decoration: underline; }
+.update-section { margin-top: 28px; }
 .pfx-setting.update-auto { margin: 20px 0 6px; }
 
 /* Appearance: theme cards (orb + sample button + highlight digits). */

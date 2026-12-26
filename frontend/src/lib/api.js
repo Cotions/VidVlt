@@ -222,6 +222,9 @@ export function shutdownApp()      { return post("/shutdown", {}); }
 export function getUpdate()        { return get("/update"); }
 export function checkUpdate()      { return post("/update/check", {}); }
 export function installUpdate()    { return post("/update/install", {}); }
+export function getYtdlpUpdate()     { return get("/ytdlp/update"); }
+export function checkYtdlpUpdate()   { return post("/ytdlp/update/check", {}); }
+export function installYtdlpUpdate() { return post("/ytdlp/update/install", {}); }
 export function saveUpdateAuto(auto) { return post("/update/settings", { auto }); }
 
 export function scan(onEvent, artist) {

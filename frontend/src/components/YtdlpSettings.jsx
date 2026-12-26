@@ -4,7 +4,7 @@ import { getYtdlpStatus, saveYtdlp } from "../lib/api";
 // Browsers yt-dlp can read a cookie jar out of.
 const BROWSERS = ["", "firefox", "chrome", "chromium", "brave", "edge", "opera", "vivaldi", "safari", "whale"];
 
-export default function YtdlpSettings() {
+export default function YtdlpSettings({ onUpdates }) {
   const [status,  setStatus]  = useState(null);
   const [browser, setBrowser] = useState("");
   const [profile, setProfile] = useState("");   // Firefox profile folder; blank = last used
@@ -118,6 +118,7 @@ export default function YtdlpSettings() {
           yt-dlp {status.installed ? status.version : "not found"}
           {" · cookies: "}{savedJar || "none"}
           {" · js: "}{hasJs ? (runtime.trim() || detected.join(", ")) : "none"}
+          {" · "}<button type="button" className="link-btn" onClick={onUpdates}>{status.installed ? "Update yt-dlp" : "Install yt-dlp"}</button>
         </div>
       )}
       {status?.ffmpeg_missing?.length > 0 && (
