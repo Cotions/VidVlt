@@ -27,7 +27,7 @@ import DownloadQueue from "./components/DownloadQueue";
 import SideDownloads from "./components/SideDownloads";
 import { onDownloadDone } from "./lib/downloads";
 import { clearDescriptionHits } from "./lib/descSearch";
-import { useUpdates } from "./lib/updates";
+import { useUpdates, useYtdlpUpdate } from "./lib/updates";
 
 // A deleted tag must leave the Home filter too, or the grid filters on an id
 // nothing carries.
@@ -76,6 +76,7 @@ export default function App() {
   const [tagIds,    setTagIds]    = useState([]);
   const [quit,        setQuit]        = useState(false);
   const updates = useUpdates();
+  const ytdlp   = useYtdlpUpdate();
   const searchRef = useRef(null);
   const location  = useLocation();
   const navigate  = useNavigate();
@@ -431,6 +432,7 @@ export default function App() {
           onRatingSaved={r => setCfg(c => ({ ...c, rating: r }))}
           initialTab={typeof showWatchFolder === "string" ? showWatchFolder : "library"}
           updates={updates}
+          ytdlp={ytdlp}
           onQuit={handleQuit}
         />
       )}
@@ -466,6 +468,11 @@ export default function App() {
           {updates.status?.available && (
             <button className="side-link side-update" onClick={() => { setNavOpen(false); setShowWatchFolder("updates"); }} title={`VidVlt ${updates.status.latest} is out`}>
               <Icon name="refresh" />Update VidVlt
+            </button>
+          )}
+          {ytdlp.status?.available && (
+            <button className="side-link side-update" onClick={() => { setNavOpen(false); setShowWatchFolder("updates"); }} title={`yt-dlp ${ytdlp.status.latest} is out`}>
+              <Icon name="refresh" />Update yt-dlp
             </button>
           )}
           <SideDownloads />

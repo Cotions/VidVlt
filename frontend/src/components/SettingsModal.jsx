@@ -15,7 +15,7 @@ const TABS = [
   { id: "updates",    label: "Updates",    icon: "refresh" },
 ];
 
-export default function SettingsModal({ onClose, initialDir, initialDataDir, initialRoots, onScanDone, onProfilesChanged, rating, onRatingSaved, initialTab = "library", updates, onQuit }) {
+export default function SettingsModal({ onClose, initialDir, initialDataDir, initialRoots, onScanDone, onProfilesChanged, rating, onRatingSaved, initialTab = "library", updates, ytdlp, onQuit }) {
   useEscape(onClose);
   const [quitAsk, setQuitAsk] = useState(false);
   const [tab, setTab] = useState(initialTab);
@@ -42,7 +42,7 @@ export default function SettingsModal({ onClose, initialDir, initialDataDir, ini
                 onClick={() => setTab(t.id)}
               >
                 <Icon name={t.icon} size={15} />{t.label}
-                {t.id === "updates" && updates.status?.available && <span className="update-dot" title="A new version is out" />}
+                {t.id === "updates" && (updates.status?.available || ytdlp.status?.available) && <span className="update-dot" title="A new version is out" />}
               </button>
             ))}
             {onQuit && (quitAsk ? (
@@ -74,7 +74,7 @@ export default function SettingsModal({ onClose, initialDir, initialDataDir, ini
             )}
             {tab === "youtube" && (
               <div className="watch-folder-body">
-                <YtdlpSettings />
+                <YtdlpSettings onUpdates={() => setTab("updates")} />
               </div>
             )}
             {tab === "appearance" && (
@@ -84,7 +84,7 @@ export default function SettingsModal({ onClose, initialDir, initialDataDir, ini
             )}
             {tab === "updates" && (
               <div className="watch-folder-body">
-                <UpdateSettings updates={updates} />
+                <UpdateSettings updates={updates} ytdlp={ytdlp} />
               </div>
             )}
           </div>
