@@ -191,6 +191,7 @@ fi
 
 # --- launch ----------------------------------------------------------------
 CMD=(env "VIDVLT_CONFIG=$TEST_CONFIG" "VIDVLT_PORT=$PORT" "VIDVLT_NO_BROWSER=1" "VLT_STYLES_DIR=$TEST_STYLES"
+     "VLT_TOOLS_DIR=$TEST_DATA/tools"
      "$VENV/bin/python" "$ROOT/backend/tracker.py")
 
 if [ "$SANDBOX" = yes ]; then

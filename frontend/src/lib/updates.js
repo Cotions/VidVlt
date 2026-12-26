@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getUpdate, checkUpdate, installUpdate, saveUpdateAuto } from "./api";
+import { getUpdate, checkUpdate, installUpdate, saveUpdateAuto,
+         getYtdlpUpdate, checkYtdlpUpdate, installYtdlpUpdate } from "./api";
+import { refreshDownloads } from "./downloads";
 
 const STATUS_EVERY  = 5 * 60 * 1000;   // reads what the backend knows; only the backend asks GitHub, once a day
 const RESTART_LIMIT = 120 * 1000;
@@ -79,4 +81,36 @@ export function useUpdates() {
   }
 
   return { status, checking, restart, check, install, setAuto };
+}
+
+/* yt-dlp's updates: the same answer, but nothing restarts. */
+export function useYtdlpUpdate() {
+  const [status,   setStatus]   = useState(null);
+  const [checking, setChecking] = useState(false);
+  const busy = !!status?.phase;
+
+  const refresh = useCallback(async () => {
+    try { setStatus(await getYtdlpUpdate()); } catch { /* offline: the app says so already */ }
+  }, []);
+
+  useEffect(() => {
+    refresh();
+    const t = setInterval(refresh, busy ? 500 : STATUS_EVERY);
+    // Just installed: the Download buttons only show with a yt-dlp to run.
+    return () => { clearInterval(t); if (busy) refreshDownloads(); };
+  }, [refresh, busy]);
+
+  async function check() {
+    setChecking(true);
+    try { setStatus(await checkYtdlpUpdate()); }
+    catch { setStatus(s => ({ ...s, error: OFFLINE })); }
+    finally { setChecking(false); }
+  }
+
+  async function install() {
+    try { setStatus(await installYtdlpUpdate()); }
+    catch { setStatus(s => ({ ...s, error: OFFLINE })); }
+  }
+
+  return { status, checking, check, install };
 }

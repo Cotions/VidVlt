@@ -47,7 +47,7 @@ One file, ~19 MB. It carries its own Python runtime, the backend and the dashboa
 The installed binary updates itself. Once a day it asks GitHub which release is
 the newest; when there is one, **Update VidVlt** shows up in the sidebar.
 **Settings → Updates** has the button to check right away, the one to update,
-and the switch for the daily check. Nothing installs until you press **Update
+and the switch for the daily check (yt-dlp has its own button there, see 3c). Nothing installs until you press **Update
 and restart**: the new binary is downloaded, checked against the release's
 `SHA256SUMS.txt` and started once to see that it runs here, then it takes the
 old one's place and the page reloads.
@@ -163,7 +163,9 @@ The first check of a channel only counts uploads from the last few days as new; 
 
 ## 3c — Downloading from the app
 
-If [yt-dlp](https://github.com/yt-dlp/yt-dlp) is installed (on the PATH), Inbox items, wanted videos on an artist page and the userscript's ⋯ menu get a **Download** button. VidVlt does not ship or update yt-dlp: it runs the one you have, with the cookies and JavaScript runtime set under **Settings → YouTube**. Keep it current yourself (`yt-dlp -U`, or your package manager); YouTube breaks old versions every few weeks.
+With [yt-dlp](https://github.com/yt-dlp/yt-dlp), Inbox items, wanted videos on an artist page and the userscript's ⋯ menu get a **Download** button. It runs with the cookies and JavaScript runtime set under **Settings → YouTube**.
+
+YouTube breaks old versions of yt-dlp every few weeks. **Settings → Updates** shows which one you have, checks for a new one (once a day by itself, unless you turn that off) and has the button to update it, or to install it if you have none. The button leaves the yt-dlp installed on your system alone: it puts the newest release, checked against its `SHA2-256SUMS`, into `~/.local/share/vlt/tools/`, and VidVlt runs whichever of the two is newer. No restart needed.
 
 Only YouTube videos, one at a time. Each one downloads into `<data directory>/downloads/` and is then filed like an import: into `<watch folder>/<channel>/`, tagged (title, channel as artist, date, link, chapters, thumbnail embedded and saved beside it as `.webp`). A video already in the vault is refused.
 
@@ -527,4 +529,7 @@ Video ids must be the 11 character YouTube shape; anything else is a 404.
 | GET | `/update` | This version, the newest release, and the update under way |
 | POST | `/update/check` | Ask GitHub for the newest release now |
 | POST | `/update/install` | Download the newest release, then restart into it |
-| POST | `/update/settings` | `{"auto": false}` turns the daily check off |
+| POST | `/update/settings` | `{"auto": false}` turns the daily check off, yt-dlp's too |
+| GET | `/ytdlp/update` | The yt-dlp in use, its newest release, and the update under way |
+| POST | `/ytdlp/update/check` | Ask GitHub for yt-dlp's newest release now |
+| POST | `/ytdlp/update/install` | Download it into VidVlt's own tools folder |

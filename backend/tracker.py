@@ -39,6 +39,7 @@ from watchdog.observers import Observer
 from watchdog.events import FileSystemEventHandler
 from flask import Flask, jsonify, request, send_from_directory, Response, stream_with_context
 import updater
+import ytdlp
 
 FROZEN          = getattr(sys, "frozen", False)
 BUNDLE_DIR      = getattr(sys, "_MEIPASS", "")
@@ -1819,13 +1820,8 @@ def _ffmpeg_missing():
 def ytdlp_status():
     """What yt-dlp we have and whether it can get past age gates and the n challenge."""
     cfg     = load_config()
-    version = None
-    try:
-        r = subprocess.run(["yt-dlp", "--no-update", "--version"],
-                           capture_output=True, text=True, timeout=15)
-        version = (r.stdout or "").strip() or None
-    except Exception:
-        pass
+    path    = _ytdlp_app.path()
+    version = _ytdlp_app.version_of(path) if path else None
     runtimes = {name: shutil.which(name) for name in _JS_RUNTIMES}
     return jsonify({
         "ok":            True,
@@ -3913,9 +3909,12 @@ def _cookie_args():
     return ["--cookies-from-browser", browser] if _COOKIE_BROWSER_RE.fullmatch(browser) else []
 
 
+_NO_YTDLP = "yt-dlp is not installed: install it in Settings, Updates"
+
+
 def _ytdlp(*args, timeout=45):
     """Run yt-dlp with the configured cookie jar and JS runtime."""
-    cmd = ["yt-dlp", "--no-update"] + _cookie_args() + _js_runtime_args() + list(args)
+    cmd = _ytdlp_app.command() + _cookie_args() + _js_runtime_args() + list(args)
     return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
 
 
@@ -3941,9 +3940,9 @@ def _ytdlp_formats_hint(text):
     t = text or ""
     if "n challenge solving failed" in t or "Error solving n challenge" in t:
         return ("yt-dlp could not solve YouTube's player challenge (YouTube changed its player): "
-                "update yt-dlp, then retry")
+                "update yt-dlp in Settings, Updates, then retry")
     if "Only images are available" in t:
-        return "YouTube gave yt-dlp no video or audio streams, only preview images: update yt-dlp, then retry"
+        return "YouTube gave yt-dlp no video or audio streams, only preview images: update yt-dlp in Settings, Updates, then retry"
     return None
 
 
@@ -6445,7 +6444,7 @@ def feed_check():
 # ---------------------------------------------------------------------------
 # Download queue
 # ---------------------------------------------------------------------------
-# YouTube videos only, one at a time, with the yt-dlp already on the PATH (the
+# YouTube videos only, one at a time, with the yt-dlp ytdlp.py picks (the
 # app never ships or updates one). Each job downloads into its own folder under
 # the data directory, out of the watcher's sight, then goes through the same
 # filing as an import: <watch>/<artist>/, tracked, thumbnail and all.
@@ -6511,7 +6510,7 @@ def _dl_argv(video_id, folder, quality="best", auto=False, extra=()):
     # Queued by the feed: a stream still live or a premiere not out yet is
     # skipped (and tried again later) rather than recorded for hours.
     wait = ["--match-filters", "!is_live & live_status != is_upcoming"] if auto else []
-    return (["yt-dlp", "--no-update"] + _cookie_args() + _js_runtime_args() + wait + list(extra) + [
+    return (_ytdlp_app.command() + _cookie_args() + _js_runtime_args() + wait + list(extra) + [
         "--no-playlist", "--newline", "--progress",
         "--progress-template", _DL_PROG_TPL,
     ] + _dl_quality_args(quality) + [
@@ -6735,8 +6734,8 @@ def _dl_next():
             return False
         job = dict(row)
         try:
-            if not shutil.which("yt-dlp"):
-                done = {"status": "failed", "error": "yt-dlp is not installed (not on the PATH)"}
+            if not _ytdlp_app.installed():
+                done = {"status": "failed", "error": _NO_YTDLP}
             else:
                 done = _dl_run(job)
         except _DlStopped:
@@ -6807,7 +6806,7 @@ def list_downloads():
     jobs = _dl_jobs(conn)
     paused = _dl_paused(conn)
     conn.close()
-    return jsonify({"ok": True, "installed": bool(shutil.which("yt-dlp")), "jobs": jobs, "paused": paused})
+    return jsonify({"ok": True, "installed": _ytdlp_app.installed(), "jobs": jobs, "paused": paused})
 
 
 @app.post("/downloads/pause")
@@ -6842,8 +6841,8 @@ def add_download():
     video_id = str(body.get("video_id") or "").strip()
     if not _valid_video_id(video_id) or video_id.endswith("_"):
         return jsonify({"ok": False, "error": "Only YouTube videos can be downloaded"}), 400
-    if not shutil.which("yt-dlp"):
-        return jsonify({"ok": False, "error": "yt-dlp is not installed (not on the PATH)"}), 400
+    if not _ytdlp_app.installed():
+        return jsonify({"ok": False, "error": _NO_YTDLP}), 400
     title, channel = _text(body.get("title")), _text(body.get("channel_name"))
     quality = str(body.get("quality") or "")
     if quality and not _dl_quality_ok(quality):
@@ -6972,8 +6971,8 @@ def download_formats(video_id):
     would download. One yt-dlp lookup, only when the user asks for it."""
     if video_id.endswith("_"):
         return jsonify({"ok": False, "error": "Only YouTube videos can be downloaded"}), 400
-    if not shutil.which("yt-dlp"):
-        return jsonify({"ok": False, "error": "yt-dlp is not installed (not on the PATH)"}), 400
+    if not _ytdlp_app.installed():
+        return jsonify({"ok": False, "error": _NO_YTDLP}), 400
     hit = _dl_formats_cache.get(video_id)
     if hit and time.time() - hit[0] < 600:
         return jsonify({**hit[1], "cached": True})
@@ -8613,6 +8612,40 @@ def update_settings():
     return jsonify(_updater.status())
 
 
+# yt-dlp has releases of its own (ytdlp.py); the daily switch above covers both.
+
+def _tools_dir():
+    """Programs VidVlt downloads for itself: one copy for every profile."""
+    override = os.environ.get("VLT_TOOLS_DIR")
+    return os.path.abspath(override) if override else os.path.join(os.path.dirname(DEFAULT_DATA), "tools")
+
+
+_ytdlp_app = ytdlp.YtDlp(_updater, _tools_dir(), os.path.splitext(CONFIG_PATH)[0] + ".ytdlp.json")
+
+
+@app.get("/ytdlp/update")
+def ytdlp_update_status():
+    return jsonify(_ytdlp_app.status())
+
+
+@app.post("/ytdlp/update/check")
+def ytdlp_update_check():
+    try:
+        _ytdlp_app.check()
+    except updater.UpdateError as e:
+        return jsonify({**_ytdlp_app.status(), "ok": False, "error": str(e)})
+    return jsonify(_ytdlp_app.status())
+
+
+@app.post("/ytdlp/update/install")
+def ytdlp_update_install():
+    try:
+        _ytdlp_app.install()
+    except updater.UpdateError as e:
+        return jsonify({**_ytdlp_app.status(), "ok": False, "error": str(e)}), 409
+    return jsonify(_ytdlp_app.status())
+
+
 # ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
@@ -8709,6 +8742,7 @@ if __name__ == "__main__":
     threading.Thread(target=_warm_thumb_cache, daemon=True).start()
     threading.Thread(target=_fill_missing_channels, daemon=True).start()
     _updater.start()
+    _ytdlp_app.start()
     atexit.register(_dl_stop_live)       # Ctrl+C
     if "--no-browser" not in sys.argv and os.environ.get("VIDVLT_NO_BROWSER") != "1":
         threading.Timer(1.2, lambda: webbrowser.open(url)).start()
