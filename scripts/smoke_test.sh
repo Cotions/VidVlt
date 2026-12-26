@@ -13,8 +13,19 @@ cat > "$WORK/config.json" <<EOF
 {"watch_directory":"$WORK/watch","data_directory":"$WORK/data","media_roots":[]}
 EOF
 
+# A stand-in yt-dlp, first on the PATH: it writes down the LD_LIBRARY_PATH a
+# program started by VidVlt gets. The bundle's own folder must not be in it.
+mkdir -p "$WORK/path"
+cat > "$WORK/path/yt-dlp" <<EOF
+#!/bin/sh
+printf '%s\n' "\${LD_LIBRARY_PATH-unset}" > '$WORK/ld_library_path'
+echo 2000.01.01
+EOF
+chmod 755 "$WORK/path/yt-dlp"
+
 "$BIN" --version
 
+env -u LD_LIBRARY_PATH PATH="$WORK/path:$PATH" \
 VIDVLT_CONFIG="$WORK/config.json" \
 VIDVLT_PORT="$PORT" \
 VIDVLT_NO_BROWSER=1 \
@@ -101,6 +112,11 @@ expect 403 /update/install         -X POST
 expect 403 /update/check           -X POST
 expect 400 /update/settings        -X POST -H "$H" -H 'Content-Type: application/json' -d '{"auto":"yes"}'
 expect 200 /update/settings        -X POST -H "$H" -H 'Content-Type: application/json' -d '{"auto":false}'
+
+echo "-- programs it starts don't get the bundle's libraries"
+expect 200 /ytdlp/status           -H "$H"
+got="$(cat "$WORK/ld_library_path" 2>/dev/null || echo 'nothing: it was not run')"
+if [ "$got" = unset ]; then echo "✓ LD_LIBRARY_PATH is unset for yt-dlp"; else echo "✗ yt-dlp got LD_LIBRARY_PATH=$got"; fail=1; fi
 
 echo "-- no CORS grant, ever"
 if curl -s -D - -o /dev/null -H 'Origin: http://evil.example' -H "$H" http://localhost:$PORT/config \
