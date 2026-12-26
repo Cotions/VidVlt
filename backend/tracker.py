@@ -6523,16 +6523,25 @@ def _dl_argv(video_id, folder, quality="best", auto=False, extra=()):
     ])
 
 
-def _dl_result(folder):
+def _dl_unfinished(name, video_id):
+    """"<title>-<id>.f137.mp4", "….f140-7.m4a" (one of several audio tracks),
+    "….temp.mp4": one stream of a download that never got merged, or what
+    ffmpeg was still writing. A finished file has only its extension there."""
+    _, found, rest = name.rpartition(video_id)
+    if found:
+        return rest.count(".") != 1
+    return re.search(r"\.f\d+\.\w+$", name) is not None
+
+
+def _dl_result(folder, video_id):
     """The one finished video yt-dlp left in a job's folder, or None."""
     try:
         names = os.listdir(folder)
     except OSError:
         return None
-    # "<name>.f137.mp4": one stream of a download that never got merged.
     vids = [n for n in names if n.lower().endswith(_LIBRARY_EXTS)
             and not _is_temp_file(os.path.join(folder, n))
-            and not re.search(r"\.f\d+\.\w+$", n)]
+            and not _dl_unfinished(n, video_id)]
     return os.path.join(folder, vids[0]) if len(vids) == 1 else None
 
 
@@ -6629,8 +6638,10 @@ def _dl_run(job):
     with open(marker, "w") as f:
         f.write(quality)
     # Retried after a filing failure: the file is already here, and yt-dlp
-    # would only say so. File it again rather than download it again.
-    if not _dl_result(folder):
+    # would only say so. File it again rather than download it again. Without
+    # an artist it was cut off before its tags: yt-dlp keeps it and adds them.
+    kept = _dl_result(folder, job["video_id"])
+    if not kept or not _read_meta(kept).get("artist"):
         argv = _dl_argv(job["video_id"], folder, quality, bool(job.get("auto")))
         code, text = _dl_spawn(argv)
         if code != 0 and "HTTP Error 403" in text and not _dl_interrupted():
@@ -6653,7 +6664,7 @@ def _dl_run(job):
             return {"status": "failed", "error": f"{err} ({hint})" if hint else err}
     if _dl_flag("cancel"):
         return {"status": "canceled"}
-    path = _dl_result(folder)
+    path = _dl_result(folder, job["video_id"])
     if not path:
         return {"status": "failed",
                 "error": "yt-dlp finished without leaving a video (a download archive in your yt-dlp config?)"}
