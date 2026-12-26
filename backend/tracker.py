@@ -45,6 +45,24 @@ BUNDLE_DIR      = getattr(sys, "_MEIPASS", "")
 BASE_DIR        = os.path.dirname(os.path.abspath(__file__))
 REPO_DIR        = os.path.dirname(BASE_DIR)
 
+def _restore_library_path():
+    """Give LD_LIBRARY_PATH back to the programs a frozen VidVlt starts.
+
+    PyInstaller puts the bundle's own libraries first in it and keeps what was
+    there in LD_LIBRARY_PATH_ORIG. Left like that, ffmpeg loads a libstdc++
+    older than the one it needs and doesn't start, which yt-dlp reports as
+    "ffmpeg not found". This process has loaded its own libraries by now."""
+    if not FROZEN:
+        return
+    before = os.environ.pop("LD_LIBRARY_PATH_ORIG", None)
+    if before is None:
+        os.environ.pop("LD_LIBRARY_PATH", None)
+    else:
+        os.environ["LD_LIBRARY_PATH"] = before
+
+# On import, before anything can start a program.
+_restore_library_path()
+
 def _pick_static_dir():
     """Bundled UI when frozen, freshly built UI when running from source."""
     for candidate in (
